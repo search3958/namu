@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>商品詳細</title>
+  <link rel="stylesheet" href="layout.css">
+</head>
+<body>
+  <header class="site-header">
+    <a href="index.html" class="back-link">← 一覧に戻る</a>
+  </header>
+
+  <main class="container">
+    <p id="status">読み込み中...</p>
+
+    <article id="product" class="product-detail" hidden>
+      <div class="product-image">
+        <img id="p-image" alt="">
+      </div>
+      <div class="product-info">
+        <h1 id="p-name"></h1>
+        <p id="p-price" class="price"></p>
+        <p id="p-summary" class="summary"></p>
+      </div>
+    </article>
+
+    <section id="recommend-section" hidden>
+      <h2>おすすめ商品</h2>
+      <div id="recommend-list" class="product-grid"></div>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+  <script src="common.js"></script>
+  <script>
+    (async () => {
+      const status = document.getElementById('status');
+      const id = new URLSearchParams(location.search).get('id');
+
+      try {
+        if (!id) throw new Error('商品IDが指定されていません');
+
+        const products = await loadProducts();
+        const product = products.find(p => p.id === id);
+        if (!product) throw new Error('商品が見つかりません');
+
+        // 閲覧履歴に追加
+        addHistory(id);
+
+        // 商品詳細
+        document.title = product.name;
+        document.getElementById('p-image').src = product.imageUrl;
+        document.getElementById('p-image').alt = product.name;
+        document.getElementById('p-name').textContent = product.name;
+        document.getElementById('p-price').textContent = formatPrice(product.price);
+        document.getElementById('p-summary').textContent = product.summary;
+        document.getElementById('product').hidden = false;
+
+        // おすすめ（現在の商品以外からランダムに4件）
+        const others = products.filter(p => p.id !== id);
+        const picks = shuffle(others).slice(0, 4);
+        if (picks.length > 0) {
+          document.getElementById('recommend-list').innerHTML =
+            picks.map(cardHTML).join('');
+          document.getElementById('recommend-section').hidden = false;
+        }
+
+        status.hidden = true;
+      } catch (e) {
+        status.textContent = 'エラー: ' + e.message;
+      }
+    })();
+  </script>
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6151036058675874"
+     crossorigin="anonymous"></script>
+<!-- namu-tools -->
+<ins class="adsbygoogle"
+     style="display:block"
+     data-ad-client="ca-pub-6151036058675874"
+     data-ad-slot="3695134123"
+     data-ad-format="auto"
+     data-full-width-responsive="true"></ins>
+<script>
+     (adsbygoogle = window.adsbygoogle || []).push({});
+</script>
+</body>
+  <script src="https://search3958.github.io/check.js"></script>
+  <script src="https://search3958.github.io/frameworks/headerv2.js"></script>
+</html>

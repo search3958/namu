@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>商品一覧</title>
+  <link rel="stylesheet" href="layout.css">
+</head>
+<body>
+    <h1 class="site-header">まるかん金閣寺南店<br><strong>お客様を歓迎します。</strong></h1>
+
+  <main class="container">
+    <section id="history-section" hidden>
+      <h2>閲覧履歴</h2>
+      <div id="history-list" class="scroll-row"></div>
+    </section>
+
+    <section>
+      <h2>商品一覧</h2>
+      <p id="status">読み込み中...</p>
+      <div id="product-list" class="product-grid"></div>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/js-yaml/4.1.0/js-yaml.min.js"></script>
+  <script src="common.js"></script>
+  <script>
+    (async () => {
+      const status = document.getElementById('status');
+      try {
+        const products = await loadProducts();
+        status.hidden = true;
+
+        // 商品一覧
+        document.getElementById('product-list').innerHTML =
+          products.map(cardHTML).join('');
+
+        // 閲覧履歴（商品が存在するものだけ表示）
+        const byId = new Map(products.map(p => [p.id, p]));
+        const historyProducts = getHistory()
+          .map(id => byId.get(id))
+          .filter(Boolean);
+
+        if (historyProducts.length > 0) {
+          document.getElementById('history-section').hidden = false;
+          document.getElementById('history-list').innerHTML =
+            historyProducts.map(cardHTML).join('');
+        }
+      } catch (e) {
+        status.textContent = 'エラー: ' + e.message;
+      }
+    })();
+  </script>
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6151036058675874"
+     crossorigin="anonymous"></script>
+<!-- namu-tools -->
+<ins class="adsbygoogle"
+     style="display:block"
+     data-ad-client="ca-pub-6151036058675874"
+     data-ad-slot="3695134123"
+     data-ad-format="auto"
+     data-full-width-responsive="true"></ins>
+<script>
+     (adsbygoogle = window.adsbygoogle || []).push({});
+</script>
+</body>
+  <script src="https://search3958.github.io/check.js"></script>
+  <script src="https://search3958.github.io/frameworks/headerv2.js"></script>
+</html>
