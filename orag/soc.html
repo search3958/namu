@@ -1,0 +1,441 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101510">
+<title>SoCガチャ</title>
+<style>
+    
+:root {
+  color-scheme: light dark;
+  --bg: #EEF2F0;
+  --surface: #ffffff;
+  --primary: #449966;
+  --text: #202820;
+  --sub: #68736b;
+  --muted: #20282012;
+  --shadow: 0 16px 45px #00000011;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1b241d;
+    --primary: #CCEEDD;
+    --text: #f2f6f2;
+    --sub: #a1afa4;
+    --muted: #ffffff12;
+    --shadow: 0 20px 50px #00000035;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  transition: background .2s, color .2s;
+}
+
+.main-container {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 20px;
+}
+
+
+.gacha-area {
+  width: min(380px, 100%);
+  perspective: 1000px;
+  margin-bottom: 35px;
+  min-height: 270px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.gacha-area::before {
+  content: "SoCガチャ";
+  position: absolute;
+  font-size: clamp(32px, 8vw, 46px);
+  font-weight: 850;
+  letter-spacing: -2px;
+  color: var(--text);
+  opacity: .3;
+  pointer-events: none;
+}
+
+.soc-card {
+  width: 100%;
+  min-height: 270px;
+  padding: 35px 25px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  background: var(--surface);
+  border: none;
+  border-radius: 48px;
+      corner-shape: superellipse(1.6);
+  box-shadow: var(--shadow);
+  transform-style: preserve-3d;
+  opacity: 0;
+  transform: rotateY(90deg) translateY(25px) scale(.85);
+  transition: background .2s;
+}
+
+.soc-card.show {
+  animation: card-appear .8s cubic-bezier(.2,.8,.2,1) forwards;
+}
+
+@keyframes card-appear {
+  0% {
+    opacity: 0;
+    transform: rotateY(90deg) translateY(25px) scale(.85);
+  }
+  55% {
+    opacity: 1;
+    transform: rotateY(-12deg) translateY(-12px) scale(1.04);
+  }
+  75% {
+    transform: rotateY(5deg) translateY(3px) scale(.99);
+  }
+  100% {
+    opacity: 1;
+    transform: rotateY(0) translateY(0) scale(1);
+  }
+}
+
+.card-label {
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+  margin-bottom: 20px;
+}
+
+.soc-name {
+  font-size: clamp(27px, 7vw, 38px);
+  font-weight: 600;
+  letter-spacing: -2%;
+  overflow-wrap: anywhere;
+}
+
+.soc-maker {
+  color: var(--sub);
+  font-size: 14px;
+  margin-top: 12px;
+}
+
+.soc-info {
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 25px;
+}
+
+.gacha-button {
+  width: min(380px, 100%);
+  padding: 17px;
+  border: none;
+  border-radius: 99px;
+      corner-shape: superellipse(1.6);
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 850;
+  cursor: pointer;
+  transition: transform .15s, filter .15s;
+}
+
+@media (prefers-color-scheme: dark) {
+  .gacha-button {
+    color: #14271a;
+  }
+}
+
+.gacha-button:hover {
+  filter: brightness(1.08);
+}
+
+.gacha-button:active {
+  transform: scale(.97);
+}
+
+.gacha-button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.wiki-link {
+  margin-top: 22px;
+  color: var(--primary);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.wiki-link:hover {
+  text-decoration: underline;
+}
+a{
+    text-decoration:none;
+    color:var(--text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .soc-card.show {
+    animation: simple-appear .3s ease forwards;
+  }
+
+  @keyframes simple-appear {
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+</style>
+</head>
+<body>
+
+<main class="main-container">
+
+  <section class="gacha-area">
+    <article class="soc-card" id="soc-card" aria-live="polite">
+      <div class="card-label" id="soc-category">SOC</div>
+      <div class="soc-name" id="soc-name"></div>
+      <div class="soc-maker" id="soc-maker"></div>
+      <div class="soc-info" id="soc-info"></div>
+      <a class="wiki-link" id="wiki-link"
+         href="#" target="_blank" rel="noopener noreferrer">
+        Wikipedia ↗
+      </a>
+    </article>
+  </section>
+
+  <button class="gacha-button" id="gacha-button">
+    ガチャを引く
+  </button>
+</main>
+
+<script>
+"use strict";
+
+const SOC_DATABASE = {
+  "Apple A": [
+    "A4","A5","A5X","A6","A6X","A7","A8","A8X",
+    "A9","A9X","A10 Fusion","A10X Fusion","A11 Bionic",
+    "A12 Bionic","A12X Bionic","A12Z Bionic","A13 Bionic",
+    "A14 Bionic","A15 Bionic","A16 Bionic","A17 Pro",
+    "A18","A18 Pro","A19","A19 Pro"
+  ],
+  "Apple M": [
+    "M1","M1 Pro","M1 Max","M1 Ultra",
+    "M2","M2 Pro","M2 Max","M2 Ultra",
+    "M3","M3 Pro","M3 Max",
+    "M4","M4 Pro","M4 Max","M5"
+  ],
+  "Apple S": [
+    "S1","S2","S3","S4","S5","S6","S7","S8","S9","S10"
+  ],
+  "Snapdragon": [
+    "400","410","425","430","435","450","460","480",
+    "600","610","625","630","632","636","650","652",
+    "660","665","670","675","680","690","695",
+    "710","712","720G","730","730G","732G","750G",
+    "765G","768G","778G","780G","782G",
+    "800","801","805","808","810","820","821","835",
+    "845","855","855+","860","865","865+","870",
+    "888","888+","7 Gen 1","7+ Gen 2","7 Gen 3",
+    "7+ Gen 3","7s Gen 2","7s Gen 3",
+    "8 Gen 1","8+ Gen 1","8 Gen 2","8 Gen 3",
+    "8s Gen 3","8 Elite","8s Gen 4","8 Elite Gen 5",
+    "X Elite","X Plus"
+  ],
+  "Dimensity": [
+    "700","720","800","800U","810","820","900","920",
+    "930","1000","1000+","1100","1200","1300",
+    "6020","6080","6100+","7020","7050","7200",
+    "7300","7350","7400","8000","8020","8100",
+    "8200","8250","8300","8350","8400","8450",
+    "9000","9000+","9200","9200+","9300","9300+",
+    "9400","9400+","9400e","9500"
+  ],
+  "Helio": [
+    "P10","P20","P22","P23","P25","P30","P35",
+    "P60","P65","P70","P90","P95",
+    "G25","G35","G36","G37","G70","G80","G85",
+    "G88","G90","G90T","G95","G96","G99","G100","G200",
+    "X10","X20","X23","X25","X27","X30"
+  ],
+  "Kirin": [
+    "620","650","655","658","659","710","710A","710F",
+    "810","820","820E","9000","9000E","9000S","9000L",
+    "9010","9020","9030","970","980","985","990",
+    "990 5G","9006C","9100"
+  ],
+  "Exynos": [
+    "3110","4210","4412","5250","5410","5420","5430",
+    "5433","7420","7570","7580","7870","7880","7885",
+    "8890","8895","9610","9611","980","9810","9820",
+    "9825","990","850","880","1080","1280","1330",
+    "1380","1480","1580","2100","2200","2300",
+    "2400","2400e","2500","2600"
+  ],
+  "Tensor": [
+    "Tensor","Tensor G2","Tensor G3","Tensor G4","Tensor G5"
+  ],
+  "UNISOC": [
+    "SC7731","SC9863A","SC9863A1","T310","T606","T610",
+    "T612","T616","T618","T700","T710","T7255",
+    "T760","T770","T820","T8300","T9100","T9200",
+    "T9300","T9400"
+  ],
+  "Other": [
+    "Tegra 2","Tegra 3","Tegra 4","Tegra K1",
+    "Tegra X1","Tegra X2","Tegra Xavier","Tegra Orin",
+    "RK3288","RK3399","RK3566","RK3588",
+    "Allwinner A31","Allwinner A64","Allwinner H6",
+    "Allwinner H616","Allwinner H618",
+    "Amlogic S905X3","Amlogic S922X","Amlogic S905X4",
+    "Xring O1","Surge S1","Surge S2",
+    "MT6572","MT6582","MT6592","MT6753","MT6795",
+    "MT8173","MT8183","MT8195",
+    "Kompanio 900T","Kompanio 1380",
+    "NovaThor U8500","NovaThor L8580",
+    "OMAP 4430","OMAP 4460","OMAP 4470",
+    "i.MX 6","i.MX 8M","JH7110","SpacemiT K1",
+    "A64FX"
+  ]
+};
+
+const CATEGORY_INFO = {
+  "Apple A": ["Apple","Apple Aシリーズ"],
+  "Apple M": ["Apple","Apple Mシリーズ"],
+  "Apple S": ["Apple","Apple Watch向けSoC"],
+  "Snapdragon": ["Qualcomm","Snapdragonシリーズ"],
+  "Dimensity": ["MediaTek","Dimensityシリーズ"],
+  "Helio": ["MediaTek","Helioシリーズ"],
+  "Kirin": ["HiSilicon / Huawei","Kirinシリーズ"],
+  "Exynos": ["Samsung","Exynosシリーズ"],
+  "Tensor": ["Google","Pixel向けTensorシリーズ"],
+  "UNISOC": ["UNISOC","UNISOCプロセッサ"],
+  "Other": ["-","その他のSoC"]
+};
+
+const elements = {
+  card: document.getElementById("soc-card"),
+  category: document.getElementById("soc-category"),
+  name: document.getElementById("soc-name"),
+  maker: document.getElementById("soc-maker"),
+  info: document.getElementById("soc-info"),
+  wiki: document.getElementById("wiki-link"),
+  button: document.getElementById("gacha-button")
+};
+
+for (const [name, element] of Object.entries(elements)) {
+  if (!element) {
+    console.error(`[SoC Gacha] HTML要素が見つかりません: ${name}`);
+    throw new Error(`Missing element: ${name}`);
+  }
+}
+
+const SOC_LIST = Object.entries(SOC_DATABASE).flatMap(
+  ([category, models]) =>
+    models.map(model => ({
+      name: category.startsWith("Apple ")
+        ? `Apple ${model}`
+        : category === "Snapdragon"
+          ? `Snapdragon ${model}`
+          : category === "Dimensity"
+            ? `Dimensity ${model}`
+            : category === "Helio"
+              ? `Helio ${model}`
+              : category === "Kirin"
+                ? `Kirin ${model}`
+                : category === "Exynos"
+                  ? `Exynos ${model}`
+                  : category === "Tensor" && model === "Tensor"
+                    ? "Google Tensor"
+                    : category === "Tensor"
+                      ? `Google ${model}`
+                      : category === "UNISOC"
+                        ? `UNISOC ${model}`
+                        : model,
+      category,
+      maker: CATEGORY_INFO[category][0],
+      info: CATEGORY_INFO[category][1]
+    }))
+);
+
+let previousIndex = -1;
+let isDrawing = false;
+
+function getRandomSoc() {
+  if (SOC_LIST.length < 2) {
+    throw new Error("抽選可能なSoCが不足しています。");
+  }
+
+  let index;
+  do {
+    index = Math.floor(Math.random() * SOC_LIST.length);
+  } while (index === previousIndex);
+
+  previousIndex = index;
+  return SOC_LIST[index];
+}
+
+function getWikipediaUrl(name) {
+  return "https://en.wikipedia.org/wiki/" +
+    encodeURIComponent(name.replaceAll(" ", "_"));
+}
+
+
+function draw() {
+  try {
+    const soc = getRandomSoc();
+
+    // 前のアニメーションを即座にリセット
+    elements.card.classList.remove("show");
+    void elements.card.offsetWidth;
+
+    elements.category.textContent =
+      soc.category.toUpperCase() + " SERIES";
+
+    elements.name.textContent = soc.name;
+    elements.maker.textContent = soc.maker;
+    elements.info.textContent = soc.info;
+    elements.wiki.href = getWikipediaUrl(soc.name);
+
+    elements.card.classList.add("show");
+
+    console.info("[SoC Gacha] 抽選成功:", soc.name);
+
+  } catch (error) {
+    console.error("[SoC Gacha] 抽選エラー:", error);
+  }
+}
+
+elements.button.addEventListener("click", draw);
+
+elements.button.addEventListener("click", draw);
+
+console.info(
+  `[SoC Gacha] 初期化完了: ${SOC_LIST.length}種類`
+);
+</script>
+
+  <script src="https://search3958.github.io/check.js?check=none"></script>
+  <script src="https://search3958.github.io/frameworks/headerv2.js"></script>
+</body>
+</html>
