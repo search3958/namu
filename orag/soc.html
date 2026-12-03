@@ -204,6 +204,47 @@ a{
   }
 }
 
+.rarity {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 3px;
+  margin-bottom: 12px;
+}
+
+.rarity-UR {
+  color: #ffb900;
+  text-shadow: 0 0 18px #ffb90099;
+}
+
+.rarity-SSR {
+  color: #e6a2ff;
+  text-shadow: 0 0 15px #c45cff88;
+}
+
+.rarity-SR { color: #54a9ff; }
+.rarity-R { color: #449966; }
+.rarity-N { color: var(--sub); }
+
+.soc-card.rarity-UR {
+  background: linear-gradient(145deg, #fff4ce, #ffffff);
+  box-shadow: 0 0 35px #ffbd4544;
+}
+
+.soc-card.rarity-SSR {
+  background: linear-gradient(145deg, #f8e6ff, #ffffff);
+  box-shadow: 0 0 30px #c45cff33;
+}
+
+@media (prefers-color-scheme: dark) {
+  .soc-card.rarity-UR {
+    background: linear-gradient(145deg, #493714, #1b241d);
+  }
+
+  .soc-card.rarity-SSR {
+    background: linear-gradient(145deg, #382044, #1b241d);
+  }
+}
+
 </style>
 </head>
 <body>
@@ -212,6 +253,7 @@ a{
 
   <section class="gacha-area">
     <article class="soc-card" id="soc-card" aria-live="polite">
+        <div class="rarity" id="soc-rarity">N</div>
       <div class="card-label" id="soc-category">SOC</div>
       <div class="soc-name" id="soc-name"></div>
       <div class="soc-maker" id="soc-maker"></div>
@@ -333,9 +375,75 @@ const CATEGORY_INFO = {
   "Other": ["-","その他のSoC"]
 };
 
+/* 固定レアリティ */
+const RARITY_GROUPS = {
+  UR: [
+    "Apple M5",
+    "Snapdragon 8 Elite Gen 5",
+    "Dimensity 9500",
+    "Exynos 2600",
+    "Google Tensor G5",
+    "A64FX"
+  ],
+
+  SSR: [
+    "Apple M4 Max",
+    "Apple M4 Pro",
+    "Apple A19 Pro",
+    "Snapdragon 8 Elite",
+    "Snapdragon 8 Gen 3",
+    "Snapdragon X Elite",
+    "Dimensity 9400",
+    "Dimensity 9400+",
+    "Exynos 2500",
+    "Apple M3 Max"
+  ],
+
+  SR: [
+    "Apple M4",
+    "Apple M3",
+    "Apple M2 Ultra",
+    "Apple A18 Pro",
+    "Apple A18",
+    "Snapdragon 8 Gen 2",
+    "Snapdragon 8+ Gen 1",
+    "Dimensity 9300",
+    "Dimensity 9200+",
+    "Kirin 9000S",
+    "Kirin 9020",
+    "Exynos 2400",
+    "Exynos 2400e",
+    "Google Tensor G4"
+  ],
+
+  R: [
+    "Apple A15 Bionic",
+    "Apple A16 Bionic",
+    "Apple M1",
+    "Apple M2",
+    "Snapdragon 888",
+    "Snapdragon 870",
+    "Snapdragon 7+ Gen 3",
+    "Dimensity 8300",
+    "Dimensity 8200",
+    "Exynos 2200",
+    "Exynos 2100",
+    "Google Tensor G3"
+  ]
+};
+
+function getRarity(name) {
+  for (const [rarity, models] of Object.entries(RARITY_GROUPS)) {
+    if (models.includes(name)) return rarity;
+  }
+
+  return "N";
+}
+
 const elements = {
   card: document.getElementById("soc-card"),
   category: document.getElementById("soc-category"),
+  rarity: document.getElementById("soc-rarity"),
   name: document.getElementById("soc-name"),
   maker: document.getElementById("soc-maker"),
   info: document.getElementById("soc-info"),
@@ -343,6 +451,7 @@ const elements = {
   button: document.getElementById("gacha-button")
 };
 
+/* HTML要素チェック */
 for (const [name, element] of Object.entries(elements)) {
   if (!element) {
     console.error(`[SoC Gacha] HTML要素が見つかりません: ${name}`);
@@ -350,6 +459,7 @@ for (const [name, element] of Object.entries(elements)) {
   }
 }
 
+/* SoC一覧生成 */
 const SOC_LIST = Object.entries(SOC_DATABASE).flatMap(
   ([category, models]) =>
     models.map(model => ({
@@ -372,14 +482,20 @@ const SOC_LIST = Object.entries(SOC_DATABASE).flatMap(
                       : category === "UNISOC"
                         ? `UNISOC ${model}`
                         : model,
+
       category,
       maker: CATEGORY_INFO[category][0],
       info: CATEGORY_INFO[category][1]
     }))
 );
 
+/* レアリティを各SoCに固定 */
+for (const soc of SOC_LIST) {
+  soc.rarity = getRarity(soc.name);
+}
+
+/* 前回の抽選結果 */
 let previousIndex = -1;
-let isDrawing = false;
 
 function getRandomSoc() {
   if (SOC_LIST.length < 2) {
@@ -387,11 +503,13 @@ function getRandomSoc() {
   }
 
   let index;
+
   do {
     index = Math.floor(Math.random() * SOC_LIST.length);
   } while (index === previousIndex);
 
   previousIndex = index;
+
   return SOC_LIST[index];
 }
 
@@ -400,14 +518,27 @@ function getWikipediaUrl(name) {
     encodeURIComponent(name.replaceAll(" ", "_"));
 }
 
-
+/* ガチャ実行 */
 function draw() {
   try {
     const soc = getRandomSoc();
 
-    // 前のアニメーションを即座にリセット
     elements.card.classList.remove("show");
+
     void elements.card.offsetWidth;
+
+    elements.rarity.textContent = soc.rarity;
+    elements.rarity.className = `rarity rarity-${soc.rarity}`;
+
+    elements.card.classList.remove(
+      "rarity-UR",
+      "rarity-SSR",
+      "rarity-SR",
+      "rarity-R",
+      "rarity-N"
+    );
+
+    elements.card.classList.add(`rarity-${soc.rarity}`);
 
     elements.category.textContent =
       soc.category.toUpperCase() + " SERIES";
@@ -419,19 +550,30 @@ function draw() {
 
     elements.card.classList.add("show");
 
-    console.info("[SoC Gacha] 抽選成功:", soc.name);
+    console.info(
+      `[SoC Gacha] 抽選成功: ${soc.name} / ${soc.rarity}`
+    );
 
   } catch (error) {
     console.error("[SoC Gacha] 抽選エラー:", error);
   }
 }
 
-elements.button.addEventListener("click", draw);
-
+/* イベント登録 */
 elements.button.addEventListener("click", draw);
 
 console.info(
   `[SoC Gacha] 初期化完了: ${SOC_LIST.length}種類`
+);
+
+console.info(
+  "[SoC Gacha] レアリティ分布:",
+  Object.fromEntries(
+    ["UR","SSR","SR","R","N"].map(rarity => [
+      rarity,
+      SOC_LIST.filter(soc => soc.rarity === rarity).length
+    ])
+  )
 );
 </script>
 
