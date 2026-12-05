@@ -26,16 +26,8 @@
     </a>
     <div class="auth">
       <button id="login-btn" class="pill-btn" type="button">ログイン</button>
-      <div id="account-menu" class="account-menu" hidden>
-        <button id="account-btn" class="account-btn" type="button" aria-haspopup="menu" aria-expanded="false">
-          <span id="account-btn-icon"></span>
-        </button>
-        <div id="account-dropdown" class="account-dropdown" hidden>
-          <div id="account-dropdown-name" class="acct-name"></div>
-          <button id="account-manage-btn" class="acct-item" type="button">アカウント管理</button>
-          <button id="logout-btn" class="acct-item" type="button">ログアウト</button>
-        </div>
-      </div>
+      <!-- SK Hub Systems アカウントのカード（MALU・Nagi などと共通）。ログイン中だけ表示 -->
+      <sk-account-button id="sk-account" app="zhiboxsummary" base="https://sk-hub.jp" hidden></sk-account-button>
     </div>
   </header>
 
@@ -98,8 +90,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/katex.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.11/contrib/auto-render.min.js"></script>
 
-  <!-- 0F8 アカウントのクライアント（ログイン） -->
-  <script src="https://search3958.github.io/frameworks/client-service.js"></script>
+  <!-- SK Hub Systems アカウントのカード -->
+  <script src="https://sk-hub.jp/assets/hub/account-button.js" defer></script>
 
   <script src="app.js"></script>
   <script src="https://search3958.github.io/check.js"></script>
