@@ -79,44 +79,18 @@ async function api(path, key, method, body) {
   return data;
 }
 
-// ---- アカウント ----
+// ---- アカウント（SK Hub Systems アカウントのカード。ログアウトだけ、ここで処理する） ----
 function showAccount() {
   var a = info.account;
-  $('menuName').textContent = a.name || 'SK Hub Systems アカウント';
-  if (a.photoURL) {
-    var photo = $('avatar');
-    photo.referrerPolicy = 'no-referrer';
-    photo.src = a.photoURL;
-    photo.hidden = false;
-    $('avatarIcon').hidden = true;
-  } else if (a.icon) {
-    var img = $('avatar');
-    img.src = 'data:' + a.iconMimeType + ';base64,' + a.icon;
-    img.hidden = false;
-    $('avatarIcon').hidden = true;
-  }
+  var name = a.name || 'SK Hub Systems アカウント';
+  $('skAccount').account = { name: name, email: a.email || '', photo: a.photoURL || '', letter: name.charAt(0).toUpperCase(), services: ['zhisight'] };
 }
-
-// アカウントプルダウン（独自実装）
-$('acctBtn').addEventListener('click', function (e) {
-  e.stopPropagation();
-  var dd = $('acctDropdown');
-  dd.hidden = !dd.hidden;
-  $('acctBtn').setAttribute('aria-expanded', String(!dd.hidden));
-});
-document.addEventListener('click', function (e) {
-  var dd = $('acctDropdown');
-  if (dd && !dd.hidden && !dd.contains(e.target) && e.target !== $('acctBtn') && !$('acctBtn').contains(e.target)) {
-    dd.hidden = true;
-    $('acctBtn').setAttribute('aria-expanded', 'false');
-  }
-});
-$('logout').onclick = function () {
+$('skAccount').addEventListener('sk-account-logout', function () {
   busy(async function () {
     await OF8.logout();
     location.reload();
   }).catch(function (e) { fail('ログアウトに失敗', e); });
-};
+});
 
 // ---- アプリ選択 ----
 function select(id) {

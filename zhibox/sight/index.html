@@ -16,6 +16,7 @@
 </script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script src="https://sk-hub.jp/assets/hub/account-button.js" defer></script>
 <link rel="stylesheet" href="m3color.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -36,23 +37,8 @@
   <div id="appSelPanel" class="csel-panel" hidden></div>
 </div>
 <span class="grow"></span>
-    <div class="acct-menu">
-      <button id="acctBtn" class="acct-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="アカウント">
-        <md-icon id="avatarIcon">account_circle</md-icon>
-        <img id="avatar" alt="" hidden>
-      </button>
-      <div id="acctDropdown" class="acct-dropdown" hidden>
-        <div id="menuName" class="acct-name"></div>
-        <a class="acct-item" href="https://search3958.github.io/accounts/index.html" target="_blank" rel="noopener noreferrer">
-          <md-icon slot="start">manage_accounts</md-icon>
-          <span>アカウント管理</span>
-        </a>
-        <button id="logout" class="acct-item" type="button">
-          <md-icon slot="start">logout</md-icon>
-          <span>ログアウト</span>
-        </button>
-      </div>
-    </div>
+    <!-- SK Hub Systems アカウントのカード（MALU・Nagi などと共通） -->
+    <sk-account-button id="skAccount" app="zhisight" base="https://sk-hub.jp"></sk-account-button>
   </header>
 
   <div class="shell">
