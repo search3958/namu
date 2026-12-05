@@ -5,7 +5,8 @@ document.adoptedStyleSheets.push(typescaleStyles.styleSheet);
 
 // 集計API（zhisight Worker）の接続先
 var API = 'https://zhisight.takesen2278.workers.dev';
-var OF8 = window.OF8Account;
+// SK Hub Systems アカウントでログイン・保存する（ログインのとき、ZhiSight 統計との連携の確認が出る）
+var OF8 = (await import('https://sk-hub.jp/assets/hub/sk-store.js')).of8Compat('zhisight');
 var NEW = '__new', EXT = '__ext';
 var apps = [], cur = null, stats = null, keyShown = false, view = 'overview';
 var info = null, busyN = 0, geo = null, lastCountries = [];
@@ -35,7 +36,6 @@ function fail(msg, e) {
 window.addEventListener('unhandledrejection', function (ev) { fail('予期しないエラー', ev.reason); });
 window.addEventListener('error', function (ev) { console.error(ev.error || ev.message); });
 
-if (!OF8) console.error('OF8Account が見つかりません（client-service.js の読み込みを確認）');
 
 // 操作中は全画面をブロックする。終わるまで重複操作させない
 async function busy(fn) {
@@ -82,8 +82,14 @@ async function api(path, key, method, body) {
 // ---- アカウント ----
 function showAccount() {
   var a = info.account;
-  $('menuName').textContent = a.name || '0F8アカウント';
-  if (a.icon) {
+  $('menuName').textContent = a.name || 'SK Hub Systems アカウント';
+  if (a.photoURL) {
+    var photo = $('avatar');
+    photo.referrerPolicy = 'no-referrer';
+    photo.src = a.photoURL;
+    photo.hidden = false;
+    $('avatarIcon').hidden = true;
+  } else if (a.icon) {
     var img = $('avatar');
     img.src = 'data:' + a.iconMimeType + ';base64,' + a.icon;
     img.hidden = false;
@@ -406,7 +412,7 @@ $('confirmNew').onclick = function () {
       await saveApps();
       $('newName').value = '';
       $('newOrigin').value = '';
-      toast('登録しました。アクセスキーは0F8アカウントに保存されています');
+      toast('登録しました。アクセスキーは SK Hub Systems アカウントに保存されています');
       select(d.app_id);
     } catch (e) {
       fail('登録に失敗', e);
