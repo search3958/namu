@@ -5,7 +5,8 @@ document.adoptedStyleSheets.push(typescaleStyles.styleSheet);
 
 // 集計API（zhisight Worker）の接続先
 var API = 'https://zhisight.takesen2278.workers.dev';
-var OF8 = window.OF8Account;
+// SK Hub Systems アカウントでログイン・保存する（ログインのとき、ZhiSight 統計との連携の確認が出る）
+var OF8 = (await import('https://sk-hub.jp/assets/hub/sk-store.js')).of8Compat('zhisight');
 var NEW = '__new', EXT = '__ext';
 var apps = [], cur = null, stats = null, keyShown = false, view = 'overview';
 var info = null, busyN = 0, geo = null, lastCountries = [];
@@ -35,7 +36,6 @@ function fail(msg, e) {
 window.addEventListener('unhandledrejection', function (ev) { fail('予期しないエラー', ev.reason); });
 window.addEventListener('error', function (ev) { console.error(ev.error || ev.message); });
 
-if (!OF8) console.error('OF8Account が見つかりません（client-service.js の読み込みを確認）');
 
 // 操作中は全画面をブロックする。終わるまで重複操作させない
 async function busy(fn) {
@@ -79,38 +79,27 @@ async function api(path, key, method, body) {
   return data;
 }
 
-// ---- アカウント ----
+// ---- アカウント（SK Hub Systems アカウントのカード。ログアウトだけ、ここで処理する） ----
 function showAccount() {
   var a = info.account;
-  $('menuName').textContent = a.name || '0F8アカウント';
-  if (a.icon) {
-    var img = $('avatar');
-    img.src = 'data:' + a.iconMimeType + ';base64,' + a.icon;
-    img.hidden = false;
-    $('avatarIcon').hidden = true;
-  }
+  var name = a.name || 'SK Hub Systems アカウント';
+  $('skAccount').account = { name: name, email: a.email || '', photo: a.photoURL || '', letter: name.charAt(0).toUpperCase(), services: ['zhisight'] };
 }
-
-// アカウントプルダウン（独自実装）
-$('acctBtn').addEventListener('click', function (e) {
-  e.stopPropagation();
-  var dd = $('acctDropdown');
-  dd.hidden = !dd.hidden;
-  $('acctBtn').setAttribute('aria-expanded', String(!dd.hidden));
+// 0F8 に保存したアプリ一覧（アクセスキー）を、SK Hub Systems アカウントへ移す（一度きり）
+$('skAccount').addEventListener('sk-account-migrate', function () {
+  busy(async function () {
+    var m = await import('https://sk-hub.jp/assets/hub/sk-migrate-0f8.js');
+    var r = await m.migrateFrom0F8('zhisight', { filter: function (key) { return key === 'zs1_apps'; } });
+    toast(r.copied ? '0F8 のアプリ一覧を移しました' : '移すデータはありませんでした（すでにあるか、0F8 に保存がありません）');
+    if (r.copied) { await loadApps(); select(apps[0] ? apps[0].app_id : ''); }
+  }).catch(function (e) { if (!e || e.code !== 'sk/rp-cancelled') fail('移行に失敗', e); });
 });
-document.addEventListener('click', function (e) {
-  var dd = $('acctDropdown');
-  if (dd && !dd.hidden && !dd.contains(e.target) && e.target !== $('acctBtn') && !$('acctBtn').contains(e.target)) {
-    dd.hidden = true;
-    $('acctBtn').setAttribute('aria-expanded', 'false');
-  }
-});
-$('logout').onclick = function () {
+$('skAccount').addEventListener('sk-account-logout', function () {
   busy(async function () {
     await OF8.logout();
     location.reload();
   }).catch(function (e) { fail('ログアウトに失敗', e); });
-};
+});
 
 // ---- アプリ選択 ----
 function select(id) {
@@ -406,7 +395,7 @@ $('confirmNew').onclick = function () {
       await saveApps();
       $('newName').value = '';
       $('newOrigin').value = '';
-      toast('登録しました。アクセスキーは0F8アカウントに保存されています');
+      toast('登録しました。アクセスキーは SK Hub Systems アカウントに保存されています');
       select(d.app_id);
     } catch (e) {
       fail('登録に失敗', e);

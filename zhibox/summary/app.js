@@ -7,11 +7,8 @@
   var MONTHLY_LIMIT = 10;
   var MAX_INPUT_CHARS = 18000;
 
-  // client-service.js が保存する Cookie 名
-  var COOKIE_TOKEN = "__Host-of8_access_token";
-  var COOKIE_SIG = "__Host-of8_access_signature";
-  var COOKIE_LEGACY_TOKEN = "of8_access_token";
-  var COOKIE_LEGACY_SIG = "of8_access_signature";
+  // SK Hub Systems アカウント（アプリは "zhiboxsummary"。ログインのとき、このアプリとの連携の確認が出る）
+  var OF8P = import("https://sk-hub.jp/assets/hub/sk-store.js").then(function (m) { return m.of8Compat("zhiboxsummary"); });
 
   var mode = "text";
   var lastMarkdown = "";
@@ -25,12 +22,7 @@
 
   var els = {
     loginBtn: $("#login-btn"),
-    accountBtn: $("#account-btn"),
-    logoutBtn: $("#logout-btn"),
-    accountMenu: $("#account-menu"),
-    accountBtnIcon: $("#account-btn-icon"),
-    accountDropdownName: $("#account-dropdown-name"),
-    acctManageBtn: $("#account-manage-btn"),
+    skAccount: $("#sk-account"),
     usage: $("#usage"),
     tabs: document.querySelectorAll(".mode-tab"),
     urlInput: $("#url-input"),
@@ -55,61 +47,29 @@
     });
   }
 
-  /* ---------------- Cookie（0F8 が保存したものを読む） ---------------- */
+  /* ---------------- 認証（SK Hub Systems アカウントの ID トークンを Worker へ送る） ---------------- */
 
-  function getCookie(name) {
-    var prefix = name + "=";
-    var parts = document.cookie.split(";");
-    for (var i = 0; i < parts.length; i++) {
-      var p = parts[i].trim();
-      if (p.indexOf(prefix) === 0) {
-        try {
-          return decodeURIComponent(p.slice(prefix.length));
-        } catch (e) {
-          return "";
-        }
-      }
-    }
-    return "";
-  }
-
-  function setCookieValue(name, value) {
-    document.cookie =
-      name + "=" + encodeURIComponent(value) + "; Max-Age=259200; Path=/; Secure; SameSite=Strict";
-  }
-
-  // Worker へ送る認証ヘッダー
+  // Worker へ送る認証ヘッダー。連携していない・ログインしていないときは、付けない（Worker が 401 を返す）
   function authHeaders() {
-    var h = {};
-    var token = getCookie(COOKIE_TOKEN) || getCookie(COOKIE_LEGACY_TOKEN);
-    var sig = getCookie(COOKIE_SIG) || getCookie(COOKIE_LEGACY_SIG);
-    if (token) h["Authorization"] = "Bearer " + token;
-    if (sig) h["X-OF8-Signature"] = sig;
-    return h;
-  }
-
-  // Worker がトークンを更新したら Cookie も更新する
-  function saveRotated(data) {
-    if (data && data.rotated && data.rotated.token && data.rotated.signature) {
-      setCookieValue(COOKIE_TOKEN, data.rotated.token);
-      setCookieValue(COOKIE_SIG, data.rotated.signature);
-    }
+    return OF8P.then(function (o) { return o.idToken(); }).then(function (token) {
+      return token ? { "Authorization": "Bearer " + token, "X-SK-Auth": "firebase" } : {};
+    });
   }
 
   /* ---------------- API（Worker へクロスオリジン通信） ---------------- */
 
   function api(path, body) {
     var isPost = body !== undefined;
-    var headers = authHeaders();
-    headers["Accept"] = "application/json";
-    if (isPost) headers["Content-Type"] = "application/json";
-
-    return fetch(API_BASE + path, {
-      method: isPost ? "POST" : "GET",
-      headers: headers,
-      body: isPost ? JSON.stringify(body) : undefined,
-      credentials: "omit",
-      mode: "cors"
+    return authHeaders().then(function (headers) {
+      headers["Accept"] = "application/json";
+      if (isPost) headers["Content-Type"] = "application/json";
+      return fetch(API_BASE + path, {
+        method: isPost ? "POST" : "GET",
+        headers: headers,
+        body: isPost ? JSON.stringify(body) : undefined,
+        credentials: "omit",
+        mode: "cors"
+      });
     }).then(function (res) {
       return res
         .json()
@@ -183,7 +143,7 @@
     loggedIn = true;
     lastUsage = me.usage || null;
     els.loginBtn.hidden = true;
-    els.accountMenu.hidden = false;
+    els.skAccount.hidden = false;
     renderUsage();
     updateAccountUI();
   }
@@ -192,64 +152,23 @@
     loggedIn = false;
     lastUsage = null;
     els.loginBtn.hidden = false;
-    els.accountMenu.hidden = true;
-    closeAccountDropdown();
+    els.skAccount.hidden = true;
+    els.skAccount.account = null;
     renderUsage();
   }
 
-  /* ---------------- アカウントプルダウン（0F8 accountInfo） ---------------- */
-
-  var accountInfo = null;
+  /* ---------------- アカウントのカード ---------------- */
 
   function updateAccountUI() {
-    var OF8 = window.OF8Account;
-    if (!OF8 || !OF8.accountInfo) return;
-    OF8.accountInfo()
+    OF8P.then(function (o) { return o.accountInfo(); })
       .then(function (info) {
-        accountInfo = info || null;
-        var name = (info && info.account && info.account.name) || "アカウント";
-        var icon = (info && info.account && info.account.icon) || null;
-        var mime = (info && info.account && info.account.iconMimeType) || "image/png";
-
-        els.accountDropdownName.textContent = name;
-        els.acctManageBtn.hidden = false;
-
-        if (icon) {
-          var img = document.createElement("img");
-          img.className = "avatar";
-          img.alt = "";
-          img.src = "data:" + mime + ";base64," + icon;
-          els.accountBtnIcon.innerHTML = "";
-          els.accountBtnIcon.appendChild(img);
-        } else {
-          var fallback = document.createElement("span");
-          fallback.className = "avatar-fallback";
-          fallback.textContent = name.charAt(0).toUpperCase();
-          els.accountBtnIcon.innerHTML = "";
-          els.accountBtnIcon.appendChild(fallback);
-        }
+        var a = info && info.account;
+        var name = (a && a.name) || "アカウント";
+        els.skAccount.account = a ? { name: name, email: a.email || "", photo: a.photoURL || "", letter: name.charAt(0).toUpperCase(), services: ["zhiboxsummary"] } : null;
       })
       .catch(function () {
-        // 取得できなくてもプルダウンは最低限動作させる
-        els.accountDropdownName.textContent = "アカウント";
-        els.acctManageBtn.hidden = false;
-        var fallback = document.createElement("span");
-        fallback.className = "avatar-fallback";
-        fallback.textContent = "A";
-        els.accountBtnIcon.innerHTML = "";
-        els.accountBtnIcon.appendChild(fallback);
+        els.skAccount.account = { name: "アカウント", letter: "A", services: ["zhiboxsummary"] };
       });
-  }
-
-  function openAccountDropdown() {
-    $("#account-dropdown").hidden = false;
-    els.accountBtn.setAttribute("aria-expanded", "true");
-  }
-
-  function closeAccountDropdown() {
-    var dd = $("#account-dropdown");
-    if (dd) dd.hidden = true;
-    els.accountBtn.setAttribute("aria-expanded", "false");
   }
 
   /* ---------------- 起動時の状態判定 ---------------- */
@@ -258,7 +177,6 @@
   function boot(fromLogin) {
     return api("/api/me").then(
       function (me) {
-        saveRotated(me);
         setLoggedIn(me);
       },
       function (err) {
@@ -272,27 +190,22 @@
     );
   }
 
-  /* ---------------- ログイン / ログアウト（0F8） ---------------- */
+  /* ---------------- ログイン / ログアウト（SK Hub Systems アカウント） ---------------- */
 
   els.loginBtn.addEventListener("click", function () {
-    var OF8 = window.OF8Account;
     setError("");
-
-    if (!OF8) {
-      setError("ログイン機能の読み込みに失敗しました。ページを再読み込みしてください");
-      return;
-    }
     if (loginInProgress) return;
 
     loginInProgress = true;
     els.loginBtn.disabled = true;
 
     // クリックの中で直接呼ぶ（ポップアップブロック対策）
-    OF8.login()
+    OF8P.then(function (o) { return o.login(); })
       .then(function () {
         return boot(true);
       })
       .catch(function (err) {
+        if (err && err.code === "sk/rp-cancelled") return;
         setError(err && err.message ? err.message : "ログインに失敗しました");
       })
       .then(function () {
@@ -301,43 +214,14 @@
       });
   });
 
-  els.accountBtn.addEventListener("click", function (e) {
-    e.stopPropagation();
-    var dd = $("#account-dropdown");
-    if (dd.hidden) {
-      openAccountDropdown();
-    } else {
-      closeAccountDropdown();
-    }
-  });
-
-  document.addEventListener("click", function (e) {
-    if (!els.accountMenu.hidden && !els.accountMenu.contains(e.target)) {
-      closeAccountDropdown();
-    }
-  });
-
-  $("#account-manage-btn").addEventListener("click", function () {
-    window.open("https://search3958.github.io/accounts/index.html", "_blank", "noopener,noreferrer");
-    closeAccountDropdown();
-  });
-
-  els.logoutBtn.addEventListener("click", function () {
-    var OF8 = window.OF8Account;
-
+  els.skAccount.addEventListener("sk-account-logout", function () {
     var finish = function () {
       lastMarkdown = "";
       els.result.hidden = true;
       setError("");
-      closeAccountDropdown();
       setLoggedOut();
     };
-
-    if (!OF8) {
-      finish();
-      return;
-    }
-    OF8.logout().then(finish, finish);
+    OF8P.then(function (o) { return o.logout(); }).then(finish, finish);
   });
 
   /* ---------------- 入力UI ---------------- */
@@ -413,7 +297,6 @@
 
     api("/api/summarize", payload)
       .then(function (data) {
-        saveRotated(data);
         renderResult(data);
         if (data.usage) {
           lastUsage = data.usage;
