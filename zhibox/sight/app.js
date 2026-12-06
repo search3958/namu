@@ -85,6 +85,15 @@ function showAccount() {
   var name = a.name || 'SK Hub Systems アカウント';
   $('skAccount').account = { name: name, email: a.email || '', photo: a.photoURL || '', letter: name.charAt(0).toUpperCase(), services: ['zhisight'] };
 }
+// 0F8 に保存したアプリ一覧（アクセスキー）を、SK Hub Systems アカウントへ移す（一度きり）
+$('skAccount').addEventListener('sk-account-migrate', function () {
+  busy(async function () {
+    var m = await import('https://sk-hub.jp/assets/hub/sk-migrate-0f8.js');
+    var r = await m.migrateFrom0F8('zhisight', { filter: function (key) { return key === 'zs1_apps'; } });
+    toast(r.copied ? '0F8 のアプリ一覧を移しました' : '移すデータはありませんでした（すでにあるか、0F8 に保存がありません）');
+    if (r.copied) { await loadApps(); select(apps[0] ? apps[0].app_id : ''); }
+  }).catch(function (e) { if (!e || e.code !== 'sk/rp-cancelled') fail('移行に失敗', e); });
+});
 $('skAccount').addEventListener('sk-account-logout', function () {
   busy(async function () {
     await OF8.logout();
