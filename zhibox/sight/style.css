@@ -70,7 +70,7 @@ h3{font-size:14px;font-weight:500;margin:0 0 8px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px}
 .mt{margin-top:16px}
 
-header{display:flex;align-items:center;gap:16px;padding:8px 16px}
+header{display:flex;align-items:center;gap:16px;padding:8px 16px;flex-wrap:wrap}
 .brand{display:inline-flex;align-items:center}
 .logo{display:block;height:24px;width:auto}
 #appSel{width:280px}
@@ -150,6 +150,14 @@ td.n{text-align:right}
 .danger{--md-text-button-label-text-color:var(--md-sys-color-error)}
 
 #login{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:100vh}
+#login .note{max-width:320px;text-align:center}
+
+/* 0F8 でログイン（SK Hub Systems とは別の、独立したログイン） */
+.of8-account{display:inline-flex;align-items:center;gap:8px;padding:6px 10px 6px 8px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:14px}
+.of8-account #of8AccountName{max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.of8-icon{display:block;width:18px;height:18px;flex:none}
+.link-btn{font:inherit;font-size:13px;padding:2px 8px;border:none;border-radius:999px;background:var(--chip);color:var(--text);cursor:pointer}
+.link-btn:hover{filter:brightness(0.95)}
 #busy{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 70%,transparent);backdrop-filter:blur(2px)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--dark);color:var(--dark-text);padding:12px 16px;border-radius:10px;z-index:200}
 
@@ -158,4 +166,5 @@ td.n{text-align:right}
   nav{width:64px}
   .wide{width:180px}
   main{padding:16px}
+  .of8-account #of8AccountName{max-width:5em}
 }

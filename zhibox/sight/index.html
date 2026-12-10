@@ -24,7 +24,10 @@
 
 <div id="login">
   <img src="zhisight-logo.svg" alt="ZhiSight" class="logo" height="28">
+  <!-- SK Hub Systems と 0F8 は、それぞれ独立したログイン。どちらでも使える（Zhibox 系列だけ） -->
   <md-filled-button id="loginBtn">SK Hub Systems アカウントでログイン</md-filled-button>
+  <md-outlined-button id="loginOf8Btn">0F8 でログイン</md-outlined-button>
+  <p class="note" id="loginNote"></p>
 </div>
 
 <div id="app" hidden>
@@ -39,6 +42,12 @@
 <span class="grow"></span>
     <!-- SK Hub Systems アカウントのカード（MALU・Nagi などと共通） -->
     <sk-account-button id="skAccount" app="zhisight" base="https://sk-hub.jp" migrate></sk-account-button>
+    <!-- 0F8 でログインしているときの表示（SK Hub Systems とは別のアカウント） -->
+    <div id="of8Account" class="of8-account" hidden>
+      <img class="of8-icon" src="https://search3958.github.io/i/products/imgs/0f8.svg" alt="0F8">
+      <span id="of8AccountName">0F8 アカウント</span>
+      <button id="of8Logout" class="link-btn" type="button">ログアウト</button>
+    </div>
   </header>
 
   <div class="shell">

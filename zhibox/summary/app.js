@@ -7,14 +7,26 @@
   var MONTHLY_LIMIT = 10;
   var MAX_INPUT_CHARS = 18000;
 
-  // SK Hub Systems アカウント（アプリは "zhiboxsummary"。ログインのとき、このアプリとの連携の確認が出る）
-  var OF8P = import("https://sk-hub.jp/assets/hub/sk-store.js").then(function (m) { return m.of8Compat("zhiboxsummary"); });
+  // SK Hub Systems アカウントと 0F8 アカウントの二重ログイン（Zhibox 系列だけ）。
+  // sk-hub.jp が落ちていても 0F8 で、0F8 が落ちていても SK Hub Systems で、それぞれ独立して使える。
+  // アプリ名 "zhiboxsummary"（SK Hub Systems の連携の確認が出る名前）
+  var AUTH = null;
+  var AUTH_READY = import("../auth.js")
+    .then(function (m) {
+      AUTH = m.zhiboxAuth("zhiboxsummary");
+      return AUTH.ready();
+    })
+    .catch(function (e) {
+      console.warn("[zhibox-summary] ログイン機能を読み込めませんでした", e);
+      return null;
+    });
 
   var mode = "text";
   var lastMarkdown = "";
   var loggedIn = false;
   var lastUsage = null;
   var loginInProgress = false;
+  var authKind = ""; // いま使っているログイン先（"sk" | "of8"）
 
   function $(sel) {
     return document.querySelector(sel);
@@ -22,7 +34,12 @@
 
   var els = {
     loginBtn: $("#login-btn"),
+    of8LoginBtn: $("#of8-login-btn"),
     skAccount: $("#sk-account"),
+    of8Account: $("#of8-account"),
+    of8AccountName: $("#of8-account-name"),
+    of8Logout: $("#of8-logout"),
+    authNote: $("#auth-note"),
     usage: $("#usage"),
     tabs: document.querySelectorAll(".mode-tab"),
     urlInput: $("#url-input"),
@@ -47,44 +64,65 @@
     });
   }
 
-  /* ---------------- 認証（SK Hub Systems アカウントの ID トークンを Worker へ送る） ---------------- */
+  /* ---------------- 認証（SK Hub Systems または 0F8 の ID を Worker へ送る） ---------------- */
 
-  // Worker へ送る認証ヘッダー。連携していない・ログインしていないときは、付けない（Worker が 401 を返す）
-  function authHeaders() {
-    return OF8P.then(function (o) { return o.idToken(); }).then(function (token) {
-      return token ? { "Authorization": "Bearer " + token, "X-SK-Auth": "firebase" } : {};
-    });
+  function isAuthError(err) {
+    return !!err && (err.status === 401 || err.status === 403 || err.network === true);
+  }
+
+  function send(path, body, headers) {
+    var isPost = body !== undefined;
+    var h = Object.assign({}, headers || {});
+    h["Accept"] = "application/json";
+    if (isPost) h["Content-Type"] = "application/json";
+    return fetch(API_BASE + path, {
+      method: isPost ? "POST" : "GET",
+      headers: h,
+      body: isPost ? JSON.stringify(body) : undefined,
+      credentials: "omit",
+      mode: "cors"
+    }).then(
+      function (res) {
+        return res
+          .json()
+          .catch(function () {
+            return {};
+          })
+          .then(function (data) {
+            if (!res.ok) {
+              var err = new Error(data.error || "通信エラー（" + res.status + "）");
+              err.status = res.status;
+              throw err;
+            }
+            return data;
+          });
+      },
+      function (e) {
+        var err = new Error("サーバーに接続できません");
+        err.network = true;
+        err.cause = e;
+        throw err;
+      }
+    );
   }
 
   /* ---------------- API（Worker へクロスオリジン通信） ---------------- */
 
+  // いまのログイン先（SK Hub Systems / 0F8）で送る。401・通信失敗なら、もう片方のログイン先で一度だけ試す
   function api(path, body) {
-    var isPost = body !== undefined;
-    return authHeaders().then(function (headers) {
-      headers["Accept"] = "application/json";
-      if (isPost) headers["Content-Type"] = "application/json";
-      return fetch(API_BASE + path, {
-        method: isPost ? "POST" : "GET",
-        headers: headers,
-        body: isPost ? JSON.stringify(body) : undefined,
-        credentials: "omit",
-        mode: "cors"
-      });
-    }).then(function (res) {
-      return res
-        .json()
-        .catch(function () {
-          return {};
-        })
-        .then(function (data) {
-          if (!res.ok) {
-            var err = new Error(data.error || "通信エラー（" + res.status + "）");
-            err.status = res.status;
-            throw err;
-          }
-          return data;
+    if (!AUTH) return Promise.reject(new Error("ログイン機能を読み込めませんでした"));
+    return AUTH.headers()
+      .then(function (headers) {
+        return send(path, body, headers);
+      })
+      .catch(function (err) {
+        if (!isAuthError(err)) throw err;
+        return AUTH.fallback().then(function (alt) {
+          if (!alt) throw err;
+          authKind = alt.kind;
+          return send(path, body, AUTH.headersFor(alt));
         });
-    });
+      });
   }
 
   /* ---------------- 文字数・表示 ---------------- */
@@ -113,7 +151,7 @@
   // 利用回数の表示（プログレスバー）
   function renderUsage() {
     if (!loggedIn) {
-      els.usage.textContent = "ログインすると月" + MONTHLY_LIMIT + "回まで要約できます";
+      els.usage.textContent = "ログインすると月" + MONTHLY_LIMIT + "回まで要約できます（SK Hub Systems ・ 0F8 のどちらでも）";
       els.usage.classList.remove("has-bar");
       return;
     }
@@ -139,31 +177,57 @@
     }
   }
 
-  function setLoggedIn(me) {
+  function setLoggedIn(me, kind) {
     loggedIn = true;
+    authKind = kind;
     lastUsage = me.usage || null;
-    els.loginBtn.hidden = true;
-    els.skAccount.hidden = false;
+    els.skAccount.hidden = kind !== "sk";
+    els.of8Account.hidden = kind !== "of8";
+    if (kind === "sk") updateAccountUI();
+    if (kind === "of8") updateOf8AccountUI();
+    renderAuthUI();
     renderUsage();
-    updateAccountUI();
   }
 
   function setLoggedOut() {
     loggedIn = false;
+    authKind = "";
     lastUsage = null;
-    els.loginBtn.hidden = false;
     els.skAccount.hidden = true;
     els.skAccount.account = null;
+    els.of8Account.hidden = true;
+    renderAuthUI();
     renderUsage();
+  }
+
+  // ログインのボタン（使えるログイン先だけ出す。片方が落ちていれば、その旨を出す）
+  function renderAuthUI() {
+    if (!AUTH) {
+      els.loginBtn.hidden = true;
+      els.of8LoginBtn.hidden = true;
+      els.authNote.hidden = true;
+      return;
+    }
+    els.loginBtn.hidden = loggedIn || !AUTH.available.sk;
+    els.of8LoginBtn.hidden = loggedIn || !AUTH.available.of8;
+
+    var notes = [];
+    if (!AUTH.available.sk && AUTH.available.of8) notes.push("SK Hub Systems に接続できないため、0F8 でログインできます。");
+    if (!AUTH.available.of8 && AUTH.available.sk) notes.push("0F8 に接続できないため、SK Hub Systems でログインしてください。");
+    if (!AUTH.available.sk && !AUTH.available.of8) notes.push("ログインできません（SK Hub Systems・0F8 のどちらにも接続できませんでした）。");
+
+    els.authNote.textContent = loggedIn ? "" : notes.join(" ");
+    els.authNote.hidden = loggedIn || notes.length === 0;
   }
 
   /* ---------------- アカウントのカード ---------------- */
 
   function updateAccountUI() {
-    OF8P.then(function (o) { return o.accountInfo(); })
-      .then(function (info) {
-        var a = info && info.account;
-        var name = (a && a.name) || "アカウント";
+    if (!AUTH) return;
+    AUTH.session()
+      .then(function (s) {
+        var a = s && s.account;
+        var name = (a && (a.name || a.email)) || "アカウント";
         els.skAccount.account = a ? { name: name, email: a.email || "", photo: a.photoURL || "", letter: name.charAt(0).toUpperCase(), services: ["zhiboxsummary"] } : null;
       })
       .catch(function () {
@@ -171,58 +235,111 @@
       });
   }
 
+  // 0F8 でログインしているときの名前（SK Hub Systems のカードとは別に出す）
+  function updateOf8AccountUI() {
+    els.of8AccountName.textContent = "0F8 アカウント";
+    if (!AUTH) return;
+    AUTH.profile()
+      .then(function (p) {
+        var a = p && p.account;
+        var name = (a && (a.name || a.id)) || "";
+        if (name) els.of8AccountName.textContent = name;
+      })
+      .catch(function () {});
+  }
+
   /* ---------------- 起動時の状態判定 ---------------- */
 
   // fromLogin: ログイン直後の確認なら、失敗理由を画面に出す
   function boot(fromLogin) {
-    return api("/api/me").then(
-      function (me) {
-        setLoggedIn(me);
-      },
-      function (err) {
+    return AUTH_READY.then(function () {
+      if (!AUTH) {
         setLoggedOut();
-        if (err.status === 401) {
-          if (fromLogin) setError("ログインを確認できませんでした：" + err.message);
-        } else {
-          setError("サーバーに接続できません：" + err.message);
-        }
+        setError("ログイン機能を読み込めませんでした");
+        return;
       }
-    );
+      return AUTH.session().then(async function (s) {
+        if (!s) {
+          setLoggedOut();
+          if (fromLogin) setError("ログインを確認できませんでした");
+          return;
+        }
+        authKind = s.kind;
+        // 0F8 のトークンは、必要なら client-service.js がこの通信のなかで更新する（有効期限が近いとき）
+        if (s.kind === "of8") await AUTH.profile();
+        return api("/api/me").then(
+          function (me) {
+            setLoggedIn(me, authKind);
+          },
+          function (err) {
+            setLoggedOut();
+            if (err.status === 401) {
+              if (fromLogin) {
+                setError(
+                  "ログインを確認できませんでした：" + err.message +
+                    (AUTH.available.of8 ? "（0F8 でもログインできます）" : "")
+                );
+              }
+            } else {
+              setError("サーバーに接続できません：" + err.message);
+            }
+          }
+        );
+      });
+    });
   }
 
-  /* ---------------- ログイン / ログアウト（SK Hub Systems アカウント） ---------------- */
+  /* ---------------- ログイン / ログアウト（SK Hub Systems アカウント と 0F8） ---------------- */
 
-  els.loginBtn.addEventListener("click", function () {
+  function doLogin(kind) {
     setError("");
-    if (loginInProgress) return;
+    if (loginInProgress || !AUTH) return;
 
     loginInProgress = true;
     els.loginBtn.disabled = true;
+    els.of8LoginBtn.disabled = true;
 
     // クリックの中で直接呼ぶ（ポップアップブロック対策）
-    OF8P.then(function (o) { return o.login(); })
+    AUTH.login(kind)
       .then(function () {
         return boot(true);
       })
       .catch(function (err) {
         if (err && err.code === "sk/rp-cancelled") return;
+        if (err && err.code === "sk/rp-blocked") {
+          setError("ログインのウィンドウを開けませんでした。ポップアップを許可してください。");
+          return;
+        }
         setError(err && err.message ? err.message : "ログインに失敗しました");
       })
       .then(function () {
         loginInProgress = false;
         els.loginBtn.disabled = false;
+        els.of8LoginBtn.disabled = false;
       });
+  }
+
+  els.loginBtn.addEventListener("click", function () {
+    doLogin("sk");
   });
 
-  els.skAccount.addEventListener("sk-account-logout", function () {
+  els.of8LoginBtn.addEventListener("click", function () {
+    doLogin("of8");
+  });
+
+  function logout() {
     var finish = function () {
       lastMarkdown = "";
       els.result.hidden = true;
       setError("");
       setLoggedOut();
     };
-    OF8P.then(function (o) { return o.logout(); }).then(finish, finish);
-  });
+    // 片方からログアウトしても、もう片方のログインが残っていれば、そのまま使えるようにする
+    (AUTH ? AUTH.logout() : Promise.resolve()).then(finish, finish).then(function () { return boot(); });
+  }
+
+  els.skAccount.addEventListener("sk-account-logout", logout);
+  els.of8Logout.addEventListener("click", logout);
 
   /* ---------------- 入力UI ---------------- */
 

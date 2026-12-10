@@ -25,9 +25,20 @@
       <img src="zhibox-summary-logo.svg" alt="Zhibox 要約" class="logo" width="174" height="35">
     </a>
     <div class="auth">
-      <button id="login-btn" class="pill-btn" type="button">ログイン</button>
+      <!-- SK Hub Systems アカウント（従来のログイン）。Zhibox 要約は 0F8 でも独立してログインできる -->
+      <button id="login-btn" class="pill-btn" type="button" hidden>SK Hub Systems でログイン</button>
+      <button id="of8-login-btn" class="pill-btn of8-btn" type="button" hidden>
+        <img class="of8-icon" src="https://search3958.github.io/i/products/imgs/0f8.svg" alt="" width="18" height="18">
+        0F8 でログイン
+      </button>
       <!-- SK Hub Systems アカウントのカード（MALU・Nagi などと共通）。ログイン中だけ表示 -->
       <sk-account-button id="sk-account" app="zhiboxsummary" base="https://sk-hub.jp" hidden></sk-account-button>
+      <!-- 0F8 でログインしているときの表示（SK Hub Systems とは別のアカウント） -->
+      <span id="of8-account" class="of8-account" hidden>
+        <img class="of8-icon" src="https://search3958.github.io/i/products/imgs/0f8.svg" alt="0F8">
+        <span id="of8-account-name" class="of8-name">0F8 アカウント</span>
+        <button id="of8-logout" class="link-btn" type="button">ログアウト</button>
+      </span>
     </div>
   </header>
 
@@ -57,6 +68,7 @@
     </div>
 
     <p id="usage" class="usage"></p>
+    <p id="auth-note" class="auth-note" hidden></p>
     <p id="status" class="status" aria-live="polite"></p>
     <p id="error" class="error" role="alert"></p>
 
