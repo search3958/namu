@@ -258,13 +258,15 @@
         setError("ログイン機能を読み込めませんでした");
         return;
       }
-      return AUTH.session().then(function (s) {
+      return AUTH.session().then(async function (s) {
         if (!s) {
           setLoggedOut();
           if (fromLogin) setError("ログインを確認できませんでした");
           return;
         }
         authKind = s.kind;
+        // 0F8 のトークンは、必要なら client-service.js がこの通信のなかで更新する（有効期限が近いとき）
+        if (s.kind === "of8") await AUTH.profile();
         return api("/api/me").then(
           function (me) {
             setLoggedIn(me, authKind);
