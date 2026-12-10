@@ -272,7 +272,12 @@
           function (err) {
             setLoggedOut();
             if (err.status === 401) {
-              if (fromLogin) setError("ログインを確認できませんでした：" + err.message);
+              if (fromLogin) {
+                setError(
+                  "ログインを確認できませんでした：" + err.message +
+                    (AUTH.available.of8 ? "（0F8 でもログインできます）" : "")
+                );
+              }
             } else {
               setError("サーバーに接続できません：" + err.message);
             }
