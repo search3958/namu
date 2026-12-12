@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://search3958.github.io/namu/sitemap.xml
