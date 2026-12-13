@@ -1341,6 +1341,15 @@ a {
     padding-left: 12px;
   }
 
+  /* On a phone the header keeps the icon only; the sidebar still has the labelled shortcut. */
+  .flat-button--invite span {
+    display: none;
+  }
+
+  .flat-button--invite {
+    padding: 8px 10px;
+  }
+
   .snackbar {
     bottom: 16px;
   }
