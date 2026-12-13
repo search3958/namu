@@ -109,6 +109,12 @@
     }, 5200);
   }
 
+  function newId() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID().replace(/-/g, "");
+    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
   function initialOf(name) {
     const text = String(name || "?").trim();
     return text ? text.slice(0, 1).toUpperCase() : "?";
@@ -408,7 +414,8 @@
 
   /* ------------------------------------------------------- rich text (MD) */
 
-  const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(~~[^~\n]+~~)|((?<![\w*])\*(?![\s*])[^*\n]+?\*(?![\w*]))|((?<![\w_])_(?![\s_])[^_\n]+?_(?![\w_]))|(https?:\/\/[^\s<>"'`]+)/;
+  /* No lookbehind here: older Safari cannot parse it and the whole script would fail. */
+  const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(~~[^~\n]+~~)|(\*(?![\s*])[^*\n]+?\*(?![\w*]))|(_(?![\s_])[^_\n]+?_(?![\w_]))|(https?:\/\/[^\s<>"'`]+)/;
   const TRAILING_PUNCT = /[.,;:!?'"“”’)。、…]/;
   const CLOSERS = { ")": "(", "]": "[", "}": "{" };
 
@@ -459,6 +466,13 @@
       }
       if (match.index > 0) container.appendChild(document.createTextNode(rest.slice(0, match.index)));
       const token = match[0];
+      const prev = match.index > 0 ? rest[match.index - 1] : "";
+      if ((token[0] === "*" || token[0] === "_") && prev && (token[0] === "*" ? /[\w*]/ : /[\w_]/).test(prev)) {
+        // a*b*c or snake_case: the marker is literal text, not emphasis
+        container.appendChild(document.createTextNode(token[0]));
+        rest = rest.slice(match.index + 1);
+        continue;
+      }
       if (token.startsWith("`")) {
         container.appendChild(el("code", { class: "md-code-inline", text: token.slice(1, -1) }));
       } else if (token.startsWith("**")) {
@@ -934,7 +948,7 @@
         paintReactions(node, view);
         return;
       }
-      const id = crypto.randomUUID().replace(/-/g, "");
+      const id = newId();
       const ts = Date.now();
       const meta = { sid: state.currentServerId, cid: state.currentChannelId, mid: view.id, id, uid: state.account.id, ts };
       const sealed = await window.WinetimeCrypto.sealReaction(state.identity, state.serverKey, meta, emoji);
@@ -1280,7 +1294,7 @@
               showSnackbar("サーバー名を入力してください。");
               return;
             }
-            const serverId = crypto.randomUUID().replace(/-/g, "");
+            const serverId = newId();
             const rawKey = window.WinetimeCrypto.randomBytes(32);
             const wrapped = await window.WinetimeCrypto.wrapServerKey(state.identity, state.identity.ecdh.pub, serverId, rawKey);
             await api("/api/servers", { method: "POST", body: { id: serverId, name, iv: wrapped.iv, data: wrapped.data } });
@@ -1609,7 +1623,7 @@
     const cid = state.currentChannelId;
     state.busy = true;
     $("btn-send").disabled = true;
-    const id = crypto.randomUUID().replace(/-/g, "");
+    const id = newId();
     const ts = Date.now();
     const meta = { sid, cid, id, uid: state.account.id, ts };
     try {
