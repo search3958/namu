@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Winetime — 招待制・端末間暗号化チャット</title>
+<meta name="description" content="Winetime は 0F8 アカウントでログインする招待制のテキストチャットです。メッセージは端末で暗号化・署名され、サーバーには暗号文だけが保存されます。">
+<meta name="theme-color" content="#1565c0">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<section class="centered" id="view-loading">
+  <div class="card">
+    <h1 class="card__brand">Winetime</h1>
+    <p class="card__lead">読み込んでいます。</p>
+    <p class="status-line" id="fatal-status"></p>
+  </div>
+</section>
+
+<section class="centered" id="view-login" hidden>
+  <div class="card">
+    <h1 class="card__brand">Winetime</h1>
+    <p class="card__lead">0F8 アカウントでログインしてください。Winetime は招待されたアカウントだけが利用できます。</p>
+    <button class="contained-button" id="btn-login" type="button">ログイン</button>
+    <p class="status-line" id="login-status"></p>
+    <p class="card__note">メッセージはこの端末で暗号化し、端末で電子署名します。サーバーに送られるのは暗号文・IV・署名・公開鍵だけです。鍵は 0F8 アカウントに保存されるため、別の端末でもログインすれば同じ鍵が復元されます。</p>
+  </div>
+</section>
+
+<section class="centered" id="view-denied" hidden>
+  <div class="card">
+    <h1 class="card__brand">招待されていません</h1>
+    <p class="card__lead" id="denied-message">この 0F8 アカウントは Winetime の招待リストに入っていません。</p>
+    <p class="card__lead">アカウントID: <span class="mono" id="denied-account">-</span></p>
+    <p class="card__lead">管理者にこの ID の追加を依頼してください。</p>
+    <div class="card__actions">
+      <button class="contained-button" id="btn-denied-retry" type="button">再確認</button>
+      <button class="outlined-button" id="btn-denied-logout" type="button">ログアウト</button>
+    </div>
+    <p class="status-line" id="denied-status"></p>
+  </div>
+</section>
+
+<div class="app-shell" id="view-app" hidden>
+  <header class="appbar">
+    <button class="icon-button appbar__menu" id="btn-menu" type="button" aria-label="メニュー">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </button>
+    <span class="appbar__brand">Winetime</span>
+    <span class="appbar__divider" aria-hidden="true"></span>
+    <span class="appbar__server" id="appbar-server"></span>
+    <span class="appbar__spacer"></span>
+    <button class="icon-button" id="btn-account" type="button" aria-label="アカウント">
+      <span class="appbar__avatar" id="account-initial">?</span>
+    </button>
+  </header>
+
+  <div class="app-body">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar__section">
+        <div class="sidebar__label">サーバー</div>
+        <ul class="nav-list" id="server-list"></ul>
+        <button class="nav-action" id="btn-create-server" type="button">＋ サーバーを作成</button>
+      </div>
+      <div class="sidebar__divider"></div>
+      <div class="sidebar__section">
+        <div class="sidebar__label">チャンネル</div>
+        <ul class="nav-list" id="channel-list"></ul>
+        <button class="nav-action" id="btn-create-channel" type="button">＋ チャンネルを作成</button>
+      </div>
+      <div class="sidebar__spacer"></div>
+      <div class="sidebar__footer" id="sidebar-footer">未接続</div>
+    </aside>
+
+    <main class="content">
+      <div class="content__header">
+        <div class="content__title">
+          <span class="content__hash" aria-hidden="true">#</span>
+          <span class="content__name" id="channel-name">チャンネル未選択</span>
+          <span class="content__meta" id="channel-meta"></span>
+        </div>
+        <div class="content__tools">
+          <button class="text-button" id="btn-members" type="button">メンバー</button>
+          <button class="text-button" id="btn-invite" type="button">招待</button>
+        </div>
+      </div>
+
+      <div class="banner" id="key-banner" hidden>
+        <span class="banner__text" id="key-banner-text">暗号鍵の共有を待っています。</span>
+        <button class="text-button" id="btn-key-retry" type="button">再試行</button>
+      </div>
+
+      <div class="messages" id="message-list">
+        <div class="messages__inner" id="message-inner">
+          <div class="messages__empty">サーバーとチャンネルを選択してください。</div>
+        </div>
+      </div>
+
+      <form class="composer" id="composer" hidden>
+        <div class="composer__field">
+          <textarea id="composer-input" rows="1" placeholder="メッセージを入力（Enterで送信 / Shift+Enterで改行）" aria-label="メッセージ"></textarea>
+        </div>
+        <button class="contained-button" id="btn-send" type="submit">送信</button>
+      </form>
+    </main>
+  </div>
+</div>
+
+<div class="dialog-scrim" id="dialog-scrim" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <h2 class="dialog__title" id="dialog-title"></h2>
+    <div class="dialog__body" id="dialog-body"></div>
+    <div class="dialog__actions" id="dialog-actions"></div>
+  </div>
+</div>
+
+<script src="https://search3958.github.io/support/accounts/client-service.js"></script>
+<script src="crypto.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
