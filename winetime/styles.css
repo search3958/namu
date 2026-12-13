@@ -1085,6 +1085,99 @@ a {
   color: var(--text-disabled);
 }
 
+/* -------------------------------------------------- invite / share link */
+
+.flat-button--invite {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  margin-right: 4px;
+}
+
+.flat-button--invite svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.field__select {
+  min-width: 120px;
+  padding: 6px 8px;
+  border: 1px solid var(--field-line);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.dialog__section-title {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.invite-expiry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.invite-expiry .field__label {
+  margin: 0;
+}
+
+.invite-actions {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.invite-link {
+  margin: 4px 0 12px;
+  padding: 12px;
+  background: var(--raised-surface);
+  border: 1px solid var(--divider);
+  border-radius: 2px;
+}
+
+.invite-link__label {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.invite-link__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.invite-link__input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.invite-link__meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.copy-fallback {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  opacity: 0;
+}
+
 /* ------------------------------------------------------- picker / menu */
 
 .picker {

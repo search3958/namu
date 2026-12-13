@@ -5,6 +5,11 @@
  *   - channels: history over REST, live updates over Durable Object WebSocket
  *   - roles: admins create/delete servers and channels, invite people and manage the allow list;
  *     regular users send messages, create channels and react
+ *   - invite links: an admin wraps the server key with a key derived from a random secret and
+ *     puts it in the URL fragment (#invite=<id>.<secret>). The secret never reaches the Worker,
+ *     so opening the link joins the server and hands over the key with zero knowledge kept.
+ *   - member keys: the public keys of every member are cached per server so both directions
+ *     (new member reading past messages / old members verifying the newcomer) work on their own
  *   - messages and reactions are decrypted and signature-checked in the browser only
  */
 (function () {
@@ -16,6 +21,7 @@
   const KEY_SERVER_KEYS = "winetime.serverkeys.v1";
   const KEY_SESSION = "winetime.session.v1";
   const KEY_THEME = "winetime.theme.v1";
+  const KEY_INVITE_PENDING = "winetime.invite.v1";
   const HISTORY_LIMIT = 60;
   const THEME_MODES = ["system", "light", "dark"];
   const QUICK_EMOJI = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
@@ -44,6 +50,10 @@
     pickerTarget: null,
     busyReactions: new Set(),
     snackTimer: null,
+    pendingInvite: null,
+    memberKeys: new Map(),
+    memberKeysAt: new Map(),
+    inviteBusy: false,
   };
 
   /* ------------------------------------------------------------- helpers */
@@ -154,6 +164,161 @@
     if (!rotated || !rotated.token || !rotated.signature) return;
     document.cookie = `__Host-of8_access_token=${encodeURIComponent(rotated.token)}; Max-Age=259200; Path=/; Secure; SameSite=Strict`;
     document.cookie = `__Host-of8_access_signature=${encodeURIComponent(rotated.signature)}; Max-Age=259200; Path=/; Secure; SameSite=Strict`;
+  }
+
+  /* --------------------------------------------------------- invite links */
+
+  /** `#invite=<inviteId>.<secretBase64Url>` → { inviteId, secret } (null when absent). */
+  function parseInviteFragment(hash) {
+    const raw = String(hash || "").replace(/^#/, "");
+    if (!raw) return null;
+    const match = raw.match(/(?:^|&)invite=([^&]+)/);
+    if (!match) return null;
+    let value;
+    try {
+      value = decodeURIComponent(match[1]);
+    } catch {
+      return null;
+    }
+    const dot = value.indexOf(".");
+    if (dot <= 0) return null;
+    const inviteId = value.slice(0, dot);
+    const secret = value.slice(dot + 1);
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(inviteId)) return null;
+    if (!/^[A-Za-z0-9_-]{20,120}$/.test(secret)) return null;
+    return { inviteId, secret };
+  }
+
+  /**
+   * Keep the invite only for this tab until the join finishes, and take the secret out of the
+   * address bar so it is not left in the history or a screenshot.
+   */
+  function stashPendingInvite(found) {
+    if (!found) return;
+    state.pendingInvite = found;
+    try {
+      sessionStorage.setItem(KEY_INVITE_PENDING, JSON.stringify(found));
+    } catch {
+      /* ignore */
+    }
+    try {
+      const url = new URL(location.href);
+      url.hash = "";
+      history.replaceState(null, "", url.pathname + url.search);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function readPendingInvite() {
+    if (state.pendingInvite) return state.pendingInvite;
+    try {
+      const raw = sessionStorage.getItem(KEY_INVITE_PENDING);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (data && typeof data.inviteId === "string" && typeof data.secret === "string") return data;
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function clearPendingInvite() {
+    state.pendingInvite = null;
+    try {
+      sessionStorage.removeItem(KEY_INVITE_PENDING);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function inviteLink(inviteId, secret) {
+    const base = `${location.origin}${location.pathname}`;
+    return `${base}#invite=${inviteId}.${secret}`;
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      /* fall back below */
+    }
+    try {
+      const area = el("textarea", { class: "copy-fallback", readonly: "readonly" });
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+      area.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  function pubOf(value) {
+    if (!value) return null;
+    try {
+      return typeof value === "string" ? JSON.parse(value) : value;
+    } catch {
+      return null;
+    }
+  }
+
+  function samePub(a, b) {
+    if (!a || !b) return false;
+    return String(a.x) === String(b.x) && String(a.y) === String(b.y);
+  }
+
+  /* ---------------------------------------------------------- member keys */
+
+  function rememberMemberKeys(serverId, members) {
+    if (!serverId || !members) return;
+    const map = state.memberKeys.get(serverId) || new Map();
+    for (const member of members) {
+      if (!member || !member.id) continue;
+      const previous = map.get(member.id) || {};
+      map.set(member.id, {
+        id: member.id,
+        name: member.name || previous.name || member.id,
+        ecdhPub: pubOf(member.ecdhPub) || previous.ecdhPub || null,
+        ecdsaPub: pubOf(member.ecdsaPub) || previous.ecdsaPub || null,
+        hasKey: member.hasKey === undefined ? previous.hasKey : Boolean(member.hasKey),
+      });
+    }
+    state.memberKeys.set(serverId, map);
+  }
+
+  function memberKey(serverId, uid) {
+    const map = state.memberKeys.get(serverId);
+    return (map && map.get(uid)) || null;
+  }
+
+  /** Pull every member's public key for a server so signatures verify without asking anyone. */
+  async function refreshMemberKeys(serverId) {
+    if (!serverId) return [];
+    try {
+      const data = await api(`/api/servers/${serverId}/members`);
+      const members = data.members || [];
+      rememberMemberKeys(serverId, members);
+      state.memberKeysAt.set(serverId, Date.now());
+      return members;
+    } catch (error) {
+      console.error("[winetime] member key refresh failed", error);
+      return [];
+    }
+  }
+
+  /** Throttled background refresh when a message arrives from an unknown sender. */
+  function ensureMemberKeysSoon(serverId) {
+    if (!serverId) return;
+    const at = state.memberKeysAt.get(serverId) || 0;
+    if (Date.now() - at < 15000) return;
+    state.memberKeysAt.set(serverId, Date.now());
+    refreshMemberKeys(serverId).catch(() => {});
   }
 
   /* --------------------------------------------------------------- theme */
@@ -594,6 +759,7 @@
   function applyRole() {
     $("btn-create-server").hidden = !state.isAdmin;
     $("btn-invite").hidden = !state.isAdmin;
+    $("btn-invite-side").hidden = !state.isAdmin;
     $("btn-more").hidden = !state.isAdmin;
     if (!state.isAdmin) closeMenu();
   }
@@ -684,6 +850,68 @@
 
   /* ------------------------------------------------------------- servers */
 
+  /**
+   * Open an invite link after the 0F8 session and identity keys are ready: join the server,
+   * unwrap the server key with the link secret, cache it and publish the member public keys.
+   * Returns the server id that was joined, or null.
+   */
+  async function processPendingInvite() {
+    const pending = readPendingInvite();
+    if (!pending || !state.identity) return null;
+    let data;
+    try {
+      data = await api(`/api/invites/${encodeURIComponent(pending.inviteId)}/join`, { method: "POST" });
+    } catch (error) {
+      if (error.status === 404 || error.status === 410 || error.code === "invite_expired" || error.code === "invite_revoked" || error.code === "invite_not_found") {
+        clearPendingInvite();
+        showSnackbar(error.message || "この招待リンクは使えませんでした。");
+        return null;
+      }
+      // Keep the link for a retry (for example before the account got onto the allow list).
+      console.error("[winetime] invite join failed", error);
+      showSnackbar(`招待リンクで参加できませんでした: ${error.message}`);
+      return null;
+    }
+
+    const sid = data.server && data.server.id;
+    if (!sid || !data.wrapped) {
+      clearPendingInvite();
+      showSnackbar("招待リンクの中身が足りません。");
+      return null;
+    }
+
+    let rawKey;
+    try {
+      rawKey = await window.WinetimeCrypto.unwrapServerKeyFromInvite(
+        data.wrapped,
+        window.WinetimeCrypto.fromB64Url(pending.secret),
+        sid
+      );
+    } catch (error) {
+      console.error("[winetime] invite unwrap failed", error);
+      clearPendingInvite();
+      showSnackbar("招待リンクの鍵を復号できませんでした。リンクが途中で切れていないか確認してください。");
+      return null;
+    }
+
+    await saveServerKey(sid, rawKey);
+    rememberMemberKeys(sid, data.members);
+    // Keep a copy wrapped for ourselves, so another device of ours can restore the key too.
+    try {
+      const mine = await window.WinetimeCrypto.wrapServerKey(state.identity, state.identity.ecdh.pub, sid, rawKey);
+      await api(`/api/servers/${sid}/members/me/key`, { method: "PUT", body: { iv: mine.iv, data: mine.data } });
+    } catch (error) {
+      console.error("[winetime] storing own wrapped key failed", error);
+    }
+    clearPendingInvite();
+    showSnackbar(
+      data.alreadyMember
+        ? `「${data.server.name}」の暗号鍵を受け取りました。`
+        : `「${data.server.name}」に参加しました。過去のメッセージも読めます。`
+    );
+    return sid;
+  }
+
   async function refreshServers() {
     const data = await api("/api/servers");
     state.servers = data.servers || [];
@@ -742,6 +970,9 @@
     }
 
     showKeyBanner(false);
+    // Members' public keys first, so history verifies against the member list from the start.
+    const freshAt = state.memberKeysAt.get(state.currentServerId) || 0;
+    if (Date.now() - freshAt > 25000) await refreshMemberKeys(state.currentServerId);
     await shareKeysWithPendingMembers(state.currentServerId);
     await loadHistory();
     connectSocket();
@@ -808,17 +1039,16 @@
 
   async function toMessageView(row) {
     const meta = { sid: state.currentServerId, cid: state.currentChannelId, id: row.id, uid: row.uid, ts: row.ts, iv: row.iv, ct: row.ct, sig: row.sig };
-    let pub = null;
-    try {
-      pub = typeof row.pub === "string" ? JSON.parse(row.pub) : row.pub;
-    } catch {
-      pub = null;
-    }
+    const pub = pubOf(row.pub);
     const view = { id: row.id, uid: row.uid, name: row.name || row.uid, ts: row.ts, text: "", verified: false, error: "", reactions: [] };
-    return hydrateMessage(view, meta, pub, row);
+    // The member list is the authority for who may sign as this uid.
+    const known = memberKey(state.currentServerId, row.uid);
+    let trusted = known && known.ecdsaPub ? known.ecdsaPub : null;
+    if (!trusted && !known) ensureMemberKeysSoon(state.currentServerId);
+    return hydrateMessage(view, meta, pub, row, trusted);
   }
 
-  async function hydrateMessage(view, meta, pub, row) {
+  async function hydrateMessage(view, meta, pub, row, trusted) {
     const reactionsPromise = decryptReactions(row && row.reactions);
     if (!state.serverKey) {
       view.error = "鍵がないため復号できません。";
@@ -830,6 +1060,12 @@
       view.reactions = await reactionsPromise;
       return view;
     }
+    if (trusted && !samePub(pub, trusted)) {
+      view.error = "送信者の公開鍵がメンバー記録と一致しません。";
+      view.reactions = await reactionsPromise;
+      return view;
+    }
+    if (trusted) view.name = (memberKey(state.currentServerId, view.uid) || {}).name || view.name;
     try {
       const opened = await window.WinetimeCrypto.openMessage(pub, state.serverKey, meta);
       if (opened.ok) {
@@ -1134,6 +1370,9 @@
     if (`${sid}:${cid}` !== state.socketRoom) return;
 
     if (data.type === "message" && data.message) {
+      const sidForMessage = state.currentServerId;
+      // An unknown sender may have just joined: fetch their key before verifying.
+      if (!memberKey(sidForMessage, data.message.uid)) await refreshMemberKeys(sidForMessage);
       const view = await toMessageView(data.message);
       const inner = $("message-inner");
       const empty = inner.querySelector(".messages__empty");
@@ -1142,6 +1381,18 @@
       inner.appendChild(node);
       state.lastMessage = view;
       scrollToBottom();
+      return;
+    }
+
+    if (data.type === "member-joined" && data.member) {
+      const member = data.member;
+      rememberMemberKeys(data.sid || state.currentServerId, [member]);
+      const mine = state.account && member.id === state.account.id;
+      if (!mine) {
+        showSnackbar(`新しいメンバーが参加しました: ${member.name || member.id}`);
+        // The newcomer may still be waiting for the server key (invited by ID, not by link).
+        if (!member.hasKey) shareKeysWithPendingMembers(data.sid || state.currentServerId).catch(() => {});
+      }
       return;
     }
 
@@ -1382,51 +1633,191 @@
     });
   }
 
+  function expiryText(ts) {
+    if (!ts) return "無期限";
+    const date = new Date(Number(ts));
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())} まで`;
+  }
+
   function dialogInvite() {
     if (!state.currentServerId || !state.isAdmin) return;
-    const field = textField("0F8 アカウントID", "例: sentaro");
+    const sid = state.currentServerId;
     const status = el("p", { class: "status-line" });
-    openDialog({
-      title: "メンバーを招待",
-      build: (body) => {
-        body.appendChild(el("p", { text: "招待できるのは、Winetime の許可リストに入っている 0F8 アカウントだけです。" }));
-        body.appendChild(field.wrap);
-        body.appendChild(status);
-      },
-      actions: [
-        { label: "閉じる" },
-        {
-          label: "招待",
-          primary: true,
-          onClick: async ({ close, button }) => {
-            const userId = field.input.value.trim();
-            if (!userId) return;
-            button.disabled = true;
-            status.textContent = "招待しています…";
-            try {
-              const data = await api(`/api/servers/${state.currentServerId}/members`, { method: "POST", body: { userId } });
-              if (data.member && data.member.ecdhPub && state.serverKey) {
-                const wrapped = await window.WinetimeCrypto.wrapServerKey(state.identity, data.member.ecdhPub, state.currentServerId, state.serverKey);
-                await api(`/api/servers/${state.currentServerId}/keys/share`, {
-                  method: "POST",
-                  body: { toUserId: userId, iv: wrapped.iv, data: wrapped.data },
-                });
-                status.textContent = "招待しました。過去のメッセージも含めて鍵を共有しました。";
-              } else {
-                status.textContent = "招待しました。相手が初回ログインすると、あなたが次に Winetime を開いたときに鍵が自動共有されます。";
-              }
-              status.dataset.kind = "success";
-              await refreshServers();
-            } catch (error) {
-              status.textContent = error.message;
-              status.dataset.kind = "error";
-            } finally {
-              button.disabled = false;
-            }
-          },
-        },
-      ],
+    const linkBox = el("div", { class: "invite-link" });
+    linkBox.hidden = true;
+    const list = el("ul", { class: "dialog__list" });
+    const idField = textField("0F8 アカウントID", "例: sentaro");
+    const idStatus = el("p", { class: "status-line" });
+
+    const expiry = el("select", { class: "field__select", id: "invite-expiry", "aria-label": "共有リンクの有効期限" });
+    for (const option of [
+      { value: "86400000", label: "24時間" },
+      { value: "604800000", label: "7日間" },
+      { value: "2592000000", label: "30日間" },
+      { value: "", label: "無期限" },
+    ]) {
+      expiry.appendChild(el("option", { value: option.value, text: option.label }));
+    }
+
+    const createButton = el("button", { class: "contained-button", type: "button", text: "共有リンクを発行" });
+    const copyRow = (link, invite) => {
+      linkBox.innerHTML = "";
+      const input = el("input", { class: "field__input invite-link__input", type: "text", readonly: "readonly", "aria-label": "共有リンク" });
+      input.value = link;
+      const copyButton = el("button", { class: "contained-button", type: "button", text: "コピー" });
+      copyButton.addEventListener("click", async () => {
+        const ok = await copyText(input.value);
+        if (ok) {
+          copyButton.textContent = "コピーしました";
+          status.textContent = "共有リンクをコピーしました。相手に送ってください。";
+          status.dataset.kind = "success";
+          setTimeout(() => {
+            copyButton.textContent = "コピー";
+          }, 2400);
+        } else {
+          input.focus();
+          input.select();
+          showSnackbar("選択されたリンクをコピーしてください。");
+        }
+      });
+      linkBox.appendChild(el("div", { class: "invite-link__label", text: "このリンクを共有します（この画面を閉じると再表示できません）" }));
+      linkBox.appendChild(el("div", { class: "invite-link__row" }, [input, copyButton]));
+      linkBox.appendChild(el("div", { class: "invite-link__meta", text: `有効期限: ${expiryText(invite && invite.expiresAt)}` }));
+      linkBox.hidden = false;
+    };
+
+    const loadInvites = async () => {
+      try {
+        const data = await api(`/api/servers/${sid}/invites`);
+        list.innerHTML = "";
+        const invites = data.invites || [];
+        if (!invites.length) {
+          list.appendChild(el("li", { class: "dialog__row", text: "有効なリンクはありません。" }));
+          return;
+        }
+        for (const invite of invites) {
+          const row = el("li", { class: "dialog__row" }, [
+            el("div", { class: "dialog__row-main" }, [
+              el("div", { class: "dialog__row-name", text: `共有リンク ${invite.id.slice(0, 6)}…` }),
+              el("div", { class: "dialog__row-sub", text: `有効期限: ${expiryText(invite.expiresAt)} ・ 参加 ${invite.uses || 0}回` }),
+            ]),
+          ]);
+          row.appendChild(
+            el("button", {
+              class: "flat-button flat-button--danger",
+              type: "button",
+              text: "無効化",
+              onclick: async () => {
+                try {
+                  await api(`/api/servers/${sid}/invites/${invite.id}`, { method: "DELETE" });
+                  row.remove();
+                  status.textContent = "共有リンクを無効化しました。";
+                  status.dataset.kind = "success";
+                } catch (error) {
+                  status.textContent = error.message;
+                  status.dataset.kind = "error";
+                }
+              },
+            })
+          );
+          list.appendChild(row);
+        }
+      } catch (error) {
+        list.innerHTML = "";
+        list.appendChild(el("li", { class: "dialog__row", text: "有効なリンクを読み込めませんでした。" }));
+      }
+    };
+
+    createButton.addEventListener("click", async () => {
+      if (state.inviteBusy) return;
+      state.inviteBusy = true;
+      createButton.disabled = true;
+      status.textContent = "共有リンクを発行しています…";
+      delete status.dataset.kind;
+      try {
+        const key = state.serverKey || (await loadServerKey(sid));
+        if (!key) {
+          status.textContent = "このサーバーの暗号鍵が手元にないため、リンクを作れません。一度チャンネルを開いて鍵を読み込んでください。";
+          status.dataset.kind = "error";
+          return;
+        }
+        const secret = window.WinetimeCrypto.newInviteSecret();
+        const wrapped = await window.WinetimeCrypto.wrapServerKeyForInvite(key, secret, sid);
+        const ttl = expiry.value ? Number(expiry.value) : null;
+        const data = await api(`/api/servers/${sid}/invites`, {
+          method: "POST",
+          body: { iv: wrapped.iv, data: wrapped.data, expiresAt: ttl ? Date.now() + ttl : null },
+        });
+        copyRow(inviteLink(data.invite.id, secret), data.invite);
+        status.textContent = "共有リンクを発行しました。コピーして相手に送ってください。";
+        status.dataset.kind = "success";
+        await loadInvites();
+      } catch (error) {
+        status.textContent = error.message || "共有リンクを発行できませんでした。";
+        status.dataset.kind = "error";
+      } finally {
+        state.inviteBusy = false;
+        createButton.disabled = false;
+      }
     });
+
+    openDialog({
+      title: "招待 / 共有リンク",
+      build: (body) => {
+        body.appendChild(
+          el("p", {
+            class: "dialog__note",
+            text: "リンクを開いた人は、あなたがオンラインでなくても、その場でこのサーバーの鍵を受け取って過去のメッセージまで読めます。サーバーには鍵は渡らず、リンクの中だけに鍵の復号情報が入ります。",
+          })
+        );
+        body.appendChild(el("div", { class: "dialog__section-title", text: "共有リンク" }));
+        const expiryRow = el("div", { class: "invite-expiry" }, [el("span", { class: "field__label", text: "有効期限" }), expiry]);
+        body.appendChild(expiryRow);
+        body.appendChild(el("div", { class: "invite-actions" }, [createButton]));
+        body.appendChild(linkBox);
+        body.appendChild(status);
+        body.appendChild(el("div", { class: "dialog__section-title", text: "有効なリンク" }));
+        body.appendChild(list);
+        body.appendChild(el("div", { class: "dialog__section-title", text: "0F8 アカウントIDで直接追加（補助）" }));
+        body.appendChild(el("p", { class: "dialog__note", text: "許可リストに入っているアカウントなら、IDを指定しても追加できます。鍵は相手が初回ログインしたあと、あなたが次に Winetime を開いたときに自動で共有されます。" }));
+        body.appendChild(idField.wrap);
+        const idButton = el("button", { class: "flat-button", type: "button", text: "IDで追加" });
+        idButton.addEventListener("click", async () => {
+          const userId = idField.input.value.trim();
+          if (!userId) return;
+          idButton.disabled = true;
+          idStatus.textContent = "追加しています…";
+          delete idStatus.dataset.kind;
+          try {
+            const data = await api(`/api/servers/${sid}/members`, { method: "POST", body: { userId } });
+            if (data.member && data.member.ecdhPub && state.serverKey) {
+              const wrapped = await window.WinetimeCrypto.wrapServerKey(state.identity, data.member.ecdhPub, sid, state.serverKey);
+              await api(`/api/servers/${sid}/keys/share`, {
+                method: "POST",
+                body: { toUserId: userId, iv: wrapped.iv, data: wrapped.data },
+              });
+              idStatus.textContent = "追加しました。過去のメッセージも含めて鍵を共有しました。";
+            } else {
+              idStatus.textContent = "追加しました。相手が初回ログインすると、あなたが次に Winetime を開いたときに鍵が自動共有されます。";
+            }
+            idStatus.dataset.kind = "success";
+            idField.input.value = "";
+            rememberMemberKeys(sid, [data.member]);
+            await refreshServers();
+          } catch (error) {
+            idStatus.textContent = error.message;
+            idStatus.dataset.kind = "error";
+          } finally {
+            idButton.disabled = false;
+          }
+        });
+        body.appendChild(el("div", { class: "invite-actions" }, [idButton]));
+        body.appendChild(idStatus);
+      },
+      actions: [{ label: "閉じる" }],
+    });
+    loadInvites();
   }
 
   function dialogMembers() {
@@ -1698,6 +2089,12 @@
     await refreshServers();
     showView("app");
     applyRole();
+    const joinedSid = await processPendingInvite();
+    if (joinedSid) {
+      await refreshServers();
+      await selectServer(joinedSid);
+      return;
+    }
     const first = state.servers[0];
     if (first) {
       await selectServer(first.id);
@@ -1722,6 +2119,7 @@
     $("btn-create-server").addEventListener("click", dialogCreateServer);
     $("btn-create-channel").addEventListener("click", dialogCreateChannel);
     $("btn-invite").addEventListener("click", dialogInvite);
+    $("btn-invite-side").addEventListener("click", dialogInvite);
     $("btn-members").addEventListener("click", dialogMembers);
     $("btn-account").addEventListener("click", dialogAccount);
     $("btn-more").addEventListener("click", (event) => {
@@ -1798,6 +2196,8 @@
     applyTheme(readTheme());
     watchSystemTheme();
     bindEvents();
+    const foundInvite = parseInviteFragment(location.hash);
+    if (foundInvite) stashPendingInvite(foundInvite);
     if (!window.OF8Account) {
       fatal("0F8 の client-service.js を読み込めませんでした。時間をおいて再読み込みしてください。");
       return;
