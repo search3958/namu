@@ -7,7 +7,7 @@
   --primary-dark: #0d47a1;
   --primary-tint: rgba(25, 118, 210, 0.1);
   --on-primary: #ffffff;
-  --appbar: #1976d2;
+  --appbar: #051627;
   --appbar-text: #ffffff;
   --button-bg: #1976d2;
   --button-bg-hover: #1565c0;
@@ -67,10 +67,10 @@
   --danger-bg: #d32f2f;
   --danger-bg-hover: #e53935;
 
-  --background: #303030;
-  --surface: #424242;
-  --sidebar: #424242;
-  --raised-surface: #424242;
+  --background: #101010;
+  --surface: #242424;
+  --sidebar: #242424;
+  --raised-surface: #242424;
 
   --text-primary: #ffffff;
   --text-secondary: rgba(255, 255, 255, 0.7);
