@@ -1334,9 +1334,9 @@
           primary: true,
           danger: true,
           onClick: async ({ close }) => {
-            const data = await api(`/api/servers/${state.currentServerId}/channels/${channel.id}`, { method: "DELETE" });
+            await api(`/api/servers/${state.currentServerId}/channels/${channel.id}`, { method: "DELETE" });
             close();
-            await onChannelDeleted({ sid: state.currentServerId, cid: channel.id, name: data.deleted ? channel.name : channel.name });
+            await onChannelDeleted({ sid: state.currentServerId, cid: channel.id, name: channel.name });
           },
         },
       ],
