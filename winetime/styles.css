@@ -131,8 +131,14 @@ button {
 
 .app-body {
   display: flex;
-  height: calc(100% - 56px);
+  flex: 1;
   min-height: 0;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
 .sidebar {
@@ -194,6 +200,26 @@ button {
   font-size: 15px;
   width: 16px;
   text-align: center;
+}
+
+.server-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.nav-item.is-selected .server-badge {
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 .nav-item.is-selected .nav-item__icon {

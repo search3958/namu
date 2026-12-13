@@ -328,7 +328,7 @@
               onclick: () => selectServer(server.id),
               title: server.name,
             },
-            [el("span", { class: "nav-item__icon", text: "◆" }), el("span", { class: "nav-item__text", text: server.name })]
+            [el("span", { class: "server-badge", text: initialOf(server.name) }), el("span", { class: "nav-item__text", text: server.name })]
           ),
         ])
       );
