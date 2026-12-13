@@ -246,10 +246,18 @@ self.addEventListener("notificationclick", (event) => {
   const url = data.url || "./";
   event.waitUntil(
     (async () => {
+      let scopePath = "/";
+      try {
+        scopePath = new URL(self.registration.scope).pathname;
+      } catch {
+        scopePath = "/";
+      }
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       for (const client of windows) {
         try {
-          if (new URL(client.url).origin !== self.location.origin) continue;
+          const target = new URL(client.url);
+          // Only Winetime's own windows: the site shares its origin with other pages.
+          if (target.origin !== self.location.origin || !target.pathname.startsWith(scopePath)) continue;
           await client.focus();
           client.postMessage({ type: "navigate", serverId: data.serverId || null, channelId: data.channelId || null });
           return;
