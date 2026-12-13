@@ -1354,3 +1354,150 @@ a {
     bottom: 16px;
   }
 }
+
+/* ------------------------------------------------- mentions / notifications */
+
+.composer__field {
+  position: relative;
+}
+
+.mention {
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--primary-tint);
+  color: var(--primary-dark);
+  font-weight: 500;
+}
+
+.mention--me,
+:root[data-theme="dark"] .mention--me {
+  background: #1565c0;
+  color: #ffffff;
+}
+
+/* A row where I am mentioned: a quiet Material 1 accent, not a shout. */
+.message--mention,
+.message--mention:hover {
+  background: var(--primary-tint);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.message__mention-flag {
+  padding: 0 4px;
+  border: 1px solid var(--primary);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--primary-dark);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.mention-popup {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  max-height: 246px;
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--divider);
+  border-radius: 2px;
+  background: var(--raised-surface);
+  box-shadow: var(--elev4);
+}
+
+.mention-popup__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-popup__item:hover,
+.mention-popup__item.is-active {
+  background: var(--hover);
+}
+
+.mention-popup__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mention-popup__name {
+  font-size: 13px;
+}
+
+.mention-popup__id {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Material 1 switch, used one row per member in the notification settings. */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.switch__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.switch__track {
+  position: relative;
+  display: inline-block;
+  width: 36px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--divider-strong);
+  transition: background 120ms linear;
+}
+
+.switch__thumb {
+  position: absolute;
+  top: -3px;
+  left: -1px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--elev1);
+  transition: transform 120ms ease, background 120ms linear;
+}
+
+.switch__input:checked + .switch__track {
+  background: var(--primary);
+}
+
+.switch__input:checked + .switch__track .switch__thumb {
+  transform: translateX(18px);
+  background: var(--primary);
+}
+
+.switch__input:disabled + .switch__track {
+  opacity: 0.6;
+}
+
+.switch__input:focus-visible + .switch__track {
+  box-shadow: 0 0 0 2px var(--primary-tint);
+}
+
+.appbar .icon-button.is-on {
+  color: #ffe082;
+}

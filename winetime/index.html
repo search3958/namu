@@ -6,6 +6,11 @@
 <title>Winetime</title>
 <meta name="theme-color" content="#051627">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Winetime">
 <link rel="stylesheet" href="styles.css">
 <script>
   /* Apply the saved theme before the first paint (light / dark / system). */
@@ -64,6 +69,9 @@
     <span class="appbar__divider" aria-hidden="true"></span>
     <span class="appbar__server" id="appbar-server"></span>
     <span class="appbar__spacer"></span>
+    <button class="icon-button" id="btn-notify" type="button" aria-label="通知" aria-pressed="false" title="通知" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true" id="notify-icon"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5S10.5 3.17 10.5 4v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>
+    </button>
     <button class="icon-button" id="btn-theme" type="button" aria-label="テーマを切り替える" title="テーマ: 端末の設定">
       <svg viewBox="0 0 24 24" aria-hidden="true" id="theme-icon"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18V4c4.42 0 8 3.58 8 8s-3.58 8-8 8z"/></svg>
     </button>
@@ -132,7 +140,8 @@
 
       <form class="composer" id="composer" hidden>
         <div class="composer__field">
-          <textarea id="composer-input" rows="1" placeholder="メッセージを入力（Enterで送信 / Shift+Enterで改行）" aria-label="メッセージ"></textarea>
+          <div class="mention-popup" id="mention-popup" role="listbox" aria-label="メンション候補" hidden></div>
+          <textarea id="composer-input" rows="1" placeholder="メッセージを入力（Enterで送信 / Shift+Enterで改行 / @でメンション）" aria-label="メッセージ"></textarea>
         </div>
         <button class="contained-button" id="btn-send" type="submit">送信</button>
       </form>

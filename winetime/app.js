@@ -22,6 +22,9 @@
   const KEY_SESSION = "winetime.session.v1";
   const KEY_THEME = "winetime.theme.v1";
   const KEY_INVITE_PENDING = "winetime.invite.v1";
+  const KEY_ACCOUNT = "winetime.account.v1";
+  const SW_DB = "winetime-sw";
+  const SW_STORE = "servers";
   const HISTORY_LIMIT = 60;
   const THEME_MODES = ["system", "light", "dark"];
   const QUICK_EMOJI = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
@@ -54,6 +57,13 @@
     memberKeys: new Map(),
     memberKeysAt: new Map(),
     inviteBusy: false,
+    members: new Map(),
+    mention: { open: false, items: [], index: 0, start: -1, end: -1 },
+    swRegistration: null,
+    swListenerBound: false,
+    pushSupported: false,
+    pushSubscribed: false,
+    pushBusy: false,
   };
 
   /* ------------------------------------------------------------- helpers */
@@ -278,18 +288,35 @@
   function rememberMemberKeys(serverId, members) {
     if (!serverId || !members) return;
     const map = state.memberKeys.get(serverId) || new Map();
+    const names = state.members.get(serverId) || new Map();
     for (const member of members) {
       if (!member || !member.id) continue;
       const previous = map.get(member.id) || {};
+      const name = member.name || previous.name || member.id;
       map.set(member.id, {
         id: member.id,
-        name: member.name || previous.name || member.id,
+        name,
         ecdhPub: pubOf(member.ecdhPub) || previous.ecdhPub || null,
         ecdsaPub: pubOf(member.ecdsaPub) || previous.ecdsaPub || null,
         hasKey: member.hasKey === undefined ? previous.hasKey : Boolean(member.hasKey),
       });
+      names.set(member.id, name);
     }
     state.memberKeys.set(serverId, map);
+    state.members.set(serverId, names);
+    if (serverId === state.currentServerId && state.serverKey) mirrorServerKeys(serverId).catch(() => {});
+  }
+
+  function memberName(serverId, uid) {
+    const names = state.members.get(serverId || state.currentServerId);
+    return (names && names.get(uid)) || null;
+  }
+
+  /** Members of the open server, as { id, name }, for the @ suggestion list. */
+  function currentMembers() {
+    const names = state.members.get(state.currentServerId);
+    if (!names) return [];
+    return [...names.entries()].map(([id, name]) => ({ id, name }));
   }
 
   function memberKey(serverId, uid) {
@@ -319,6 +346,248 @@
     if (Date.now() - at < 15000) return;
     state.memberKeysAt.set(serverId, Date.now());
     refreshMemberKeys(serverId).catch(() => {});
+  }
+
+  /* ------------------------------------------ notifications / service worker */
+
+  /**
+   * The Service Worker shows notifications with the message text, so it needs the same
+   * server key and member public keys this page holds. They go into the worker's own
+   * IndexedDB (never anywhere else), and are wiped on sign-out or an account switch.
+   */
+  function openSwDb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) {
+        reject(new Error("indexedDB unavailable"));
+        return;
+      }
+      const request = window.indexedDB.open(SW_DB, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(SW_STORE)) db.createObjectStore(SW_STORE, { keyPath: "serverId" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("indexedDB open failed"));
+    });
+  }
+
+  async function mirrorServerKeys(serverId) {
+    if (!serverId || !state.serverKey) return;
+    const map = state.memberKeys.get(serverId);
+    const members = {};
+    if (map) {
+      for (const [uid, entry] of map) {
+        if (entry && entry.ecdsaPub && entry.ecdsaPub.x && entry.ecdsaPub.y) {
+          members[uid] = { x: String(entry.ecdsaPub.x), y: String(entry.ecdsaPub.y) };
+        }
+      }
+    }
+    try {
+      const db = await openSwDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(SW_STORE, "readwrite");
+        tx.objectStore(SW_STORE).put({
+          serverId,
+          key: state.serverKey.buffer ? state.serverKey.buffer.slice(0) : state.serverKey.slice(0),
+          members,
+          updatedAt: Date.now(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("indexedDB write failed"));
+      });
+      db.close();
+    } catch (error) {
+      console.warn("[winetime] notification key mirror failed", (error && error.message) || error);
+    }
+  }
+
+  /** Wipe every key the Service Worker could use for notifications. */
+  async function clearPushKeys() {
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: "clear-keys" });
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      const db = await openSwDb();
+      await new Promise((resolve) => {
+        const tx = db.transaction(SW_STORE, "readwrite");
+        tx.objectStore(SW_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      db.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function ensureServiceWorker() {
+    if (!("serviceWorker" in navigator)) return null;
+    if (state.swRegistration) return state.swRegistration;
+    try {
+      state.swRegistration = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+      return state.swRegistration;
+    } catch (error) {
+      console.warn("[winetime] service worker registration failed", error);
+      return null;
+    }
+  }
+
+  function pushCapable() {
+    return Boolean("serviceWorker" in navigator && "PushManager" in window && "Notification" in window);
+  }
+
+  function isIosWithoutInstall() {
+    const ua = navigator.userAgent || "";
+    const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const standalone =
+      navigator.standalone === true || Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    return ios && !standalone;
+  }
+
+  function base64UrlToBytes(value) {
+    const text = String(value).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(text + "=".repeat((4 - (text.length % 4)) % 4));
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  const NOTIFY_ON_PATH = "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5S10.5 3.17 10.5 4v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z";
+  const NOTIFY_OFF_PATH =
+    "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5S10.5 3.17 10.5 4v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2zm-2 1H8v-6c0-2.48 1.51-4.5 4-4.5s4 2.02 4 4.5v6z";
+
+  function updateNotifyButton() {
+    const button = $("btn-notify");
+    if (!button) return;
+    button.hidden = !state.pushSupported;
+    if (!state.pushSupported) return;
+    button.setAttribute("aria-pressed", state.pushSubscribed ? "true" : "false");
+    button.classList.toggle("is-on", state.pushSubscribed);
+    button.title = state.pushSubscribed ? "通知: オン（タップで停止）" : "通知: オフ（タップで有効にする）";
+    button.setAttribute("aria-label", button.title);
+    const path = $("notify-icon") && $("notify-icon").querySelector("path");
+    if (path) path.setAttribute("d", state.pushSubscribed ? NOTIFY_ON_PATH : NOTIFY_OFF_PATH);
+  }
+
+  async function syncPushState() {
+    state.pushSupported = pushCapable();
+    if (!state.pushSupported) {
+      updateNotifyButton();
+      return;
+    }
+    try {
+      const registration =
+        state.swRegistration || (navigator.serviceWorker.getRegistration ? await navigator.serviceWorker.getRegistration("./") : null);
+      if (registration) state.swRegistration = registration;
+      const subscription = registration && registration.pushManager ? await registration.pushManager.getSubscription() : null;
+      state.pushSubscribed = Boolean(subscription);
+    } catch {
+      state.pushSubscribed = false;
+    }
+    updateNotifyButton();
+  }
+
+  async function enablePush() {
+    if (isIosWithoutInstall()) {
+      showSnackbar("iOS では「ホーム画面に追加」した Web アプリでのみ通知を受け取れます。Safari の共有メニューから追加してください。");
+      return;
+    }
+    if (!pushCapable()) {
+      showSnackbar("このブラウザは Web Push 通知に対応していません。");
+      return;
+    }
+    let permission = Notification.permission;
+    if (permission === "default") {
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        permission = "denied";
+      }
+    }
+    if (permission !== "granted") {
+      showSnackbar("通知がブロックされています。ブラウザのサイト設定で通知を許可してから、もう一度お試しください。");
+      return;
+    }
+    const registration = await ensureServiceWorker();
+    if (!registration || !registration.pushManager) {
+      showSnackbar("通知の準備に失敗しました。再読み込みしてもう一度お試しください。");
+      return;
+    }
+    const keyData = await api("/api/push/vapid-public-key").catch(() => null);
+    if (!keyData || !keyData.publicKey) {
+      showSnackbar("サーバーの通知用公開鍵を取得できませんでした。時間をおいてお試しください。");
+      return;
+    }
+    const existing = await registration.pushManager.getSubscription();
+    const subscription =
+      existing ||
+      (await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytes(keyData.publicKey),
+      }));
+    const json = typeof subscription.toJSON === "function" ? subscription.toJSON() : null;
+    const keys = (json && json.keys) || {};
+    await api("/api/push/subscribe", {
+      method: "POST",
+      body: { endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
+    });
+    if (state.currentServerId) await mirrorServerKeys(state.currentServerId);
+    state.pushSubscribed = true;
+    updateNotifyButton();
+    showSnackbar("この端末への通知を有効にしました。通知の本文は端末内で復号されます。");
+  }
+
+  async function disablePush() {
+    const registration = await ensureServiceWorker();
+    const subscription = registration && registration.pushManager ? await registration.pushManager.getSubscription() : null;
+    if (subscription) {
+      try {
+        await api("/api/push/subscribe", { method: "DELETE", body: { endpoint: subscription.endpoint } });
+      } catch (error) {
+        console.warn("[winetime] push unsubscribe failed", error);
+      }
+      try {
+        await subscription.unsubscribe();
+      } catch {
+        /* already gone */
+      }
+    }
+    state.pushSubscribed = false;
+    updateNotifyButton();
+    showSnackbar("この端末への通知を停止しました。");
+  }
+
+  async function togglePush() {
+    if (state.pushBusy) return;
+    state.pushBusy = true;
+    try {
+      if (state.pushSubscribed) await disablePush();
+      else await enablePush();
+    } catch (error) {
+      showSnackbar(`通知の設定に失敗しました: ${error.message || error}`);
+    } finally {
+      state.pushBusy = false;
+    }
+  }
+
+  /** A notification tap asks the open window to show that server and channel. */
+  function wireServiceWorkerMessages() {
+    if (!("serviceWorker" in navigator) || state.swListenerBound) return;
+    state.swListenerBound = true;
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      const data = event.data || {};
+      if (data.type !== "navigate") return;
+      const server = state.servers.find((s) => s.id === data.serverId);
+      if (!server) return;
+      (async () => {
+        if (state.currentServerId !== server.id) await selectServer(server.id);
+        if (data.channelId) await selectChannel(data.channelId);
+      })().catch(() => {});
+    });
   }
 
   /* --------------------------------------------------------------- theme */
@@ -364,7 +633,7 @@
     document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
     document.documentElement.setAttribute("data-theme-mode", next);
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", dark ? "#212121" : "#1976D2");
+    if (meta) meta.setAttribute("content", dark ? "#212121" : "#051627");
     try {
       localStorage.setItem(KEY_THEME, next);
     } catch {
@@ -528,11 +797,13 @@
     const cache = await readServerKeyCache();
     if (cache[serverId]) {
       state.serverKey = window.WinetimeCrypto.fromB64(cache[serverId]);
+      mirrorServerKeys(serverId).catch(() => {});
       return state.serverKey;
     }
     const mine = await api(`/api/servers/${serverId}/keys/me`);
     if (!mine.wrapped) return null;
     const members = await api(`/api/servers/${serverId}/members`);
+    rememberMemberKeys(serverId, members.members || []);
     const sender = (members.members || []).find((m) => m.id === mine.wrapped.by);
     const senderPub = sender && sender.ecdhPub ? sender.ecdhPub : mine.wrapped.by === state.account.id ? state.identity.ecdh.pub : null;
     if (!senderPub) return null;
@@ -540,6 +811,7 @@
       const raw = await window.WinetimeCrypto.unwrapServerKey(state.identity, senderPub, serverId, mine.wrapped);
       state.serverKey = raw;
       await saveServerKey(serverId, raw);
+      await mirrorServerKeys(serverId);
       return raw;
     } catch (error) {
       console.error("[winetime] key unwrap failed", error);
@@ -580,7 +852,7 @@
   /* ------------------------------------------------------- rich text (MD) */
 
   /* No lookbehind here: older Safari cannot parse it and the whole script would fail. */
-  const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(~~[^~\n]+~~)|(\*(?![\s*])[^*\n]+?\*(?![\w*]))|(_(?![\s_])[^_\n]+?_(?![\w_]))|(https?:\/\/[^\s<>"'`]+)/;
+  const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(~~[^~\n]+~~)|(\*(?![\s*])[^*\n]+?\*(?![\w*]))|(_(?![\s_])[^_\n]+?_(?![\w_]))|(https?:\/\/[^\s<>"'`]+)|(@[A-Za-z0-9_-]{1,64})/;
   const TRAILING_PUNCT = /[.,;:!?'"“”’)。、…]/;
   const CLOSERS = { ")": "(", "]": "[", "}": "{" };
 
@@ -648,6 +920,17 @@
         container.appendChild(el("em", { class: "md-italic", text: token.slice(1, -1) }));
       } else if (token.startsWith("_")) {
         container.appendChild(el("em", { class: "md-italic", text: token.slice(1, -1) }));
+      } else if (token.startsWith("@")) {
+        const uid = token.slice(1);
+        const name = !prev || !/[\w@]/.test(prev) ? memberName(state.currentServerId, uid) : null;
+        if (name) {
+          const mine = state.account && uid === state.account.id;
+          container.appendChild(
+            el("span", { class: `mention${mine ? " mention--me" : ""}`, title: uid, dataset: { mentionId: uid }, text: `@${name}` })
+          );
+        } else {
+          container.appendChild(document.createTextNode(token));
+        }
       } else {
         const trimmed = trimUrl(token);
         const tail = token.slice(trimmed.length);
@@ -973,6 +1256,7 @@
     // Members' public keys first, so history verifies against the member list from the start.
     const freshAt = state.memberKeysAt.get(state.currentServerId) || 0;
     if (Date.now() - freshAt > 25000) await refreshMemberKeys(state.currentServerId);
+    await mirrorServerKeys(state.currentServerId);
     await shareKeysWithPendingMembers(state.currentServerId);
     await loadHistory();
     connectSocket();
@@ -1038,9 +1322,10 @@
   }
 
   async function toMessageView(row) {
-    const meta = { sid: state.currentServerId, cid: state.currentChannelId, id: row.id, uid: row.uid, ts: row.ts, iv: row.iv, ct: row.ct, sig: row.sig };
+    const mentions = Array.isArray(row.mentions) ? row.mentions : [];
+    const meta = { sid: state.currentServerId, cid: state.currentChannelId, id: row.id, uid: row.uid, ts: row.ts, iv: row.iv, ct: row.ct, sig: row.sig, mentions };
     const pub = pubOf(row.pub);
-    const view = { id: row.id, uid: row.uid, name: row.name || row.uid, ts: row.ts, text: "", verified: false, error: "", reactions: [] };
+    const view = { id: row.id, uid: row.uid, name: row.name || row.uid, ts: row.ts, text: "", verified: false, error: "", reactions: [], mentions };
     // The member list is the authority for who may sign as this uid.
     const known = memberKey(state.currentServerId, row.uid);
     let trusted = known && known.ecdsaPub ? known.ecdsaPub : null;
@@ -1084,6 +1369,7 @@
 
   function renderMessageNode(view, previous) {
     const grouped = Boolean(previous && previous.uid === view.uid && Math.abs(view.ts - previous.ts) < 5 * 60 * 1000);
+    const mentionsMe = Boolean(state.account && Array.isArray(view.mentions) && view.mentions.includes(state.account.id));
     const avatar = grouped
       ? el("div", { class: "avatar avatar--placeholder" })
       : el("div", { class: "avatar", style: `background:${colorFor(view.uid)}`, text: initialOf(view.name) });
@@ -1093,6 +1379,7 @@
       const head = el("div", { class: "message__head" }, [
         el("span", { class: "message__name", text: view.name }),
         el("time", { class: "message__time", text: formatTime(view.ts) }),
+        mentionsMe ? el("span", { class: "message__mention-flag", text: "あなた宛" }) : null,
         view.verified
           ? el("span", { class: "message__verified", title: "電子署名を検証済み" }, [svgIcon("M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1.2 15.4L7 12.6l1.4-1.4 2.4 2.4 5.2-5.2 1.4 1.4-6.6 6.6z")])
           : view.error
@@ -1114,7 +1401,7 @@
       svgIcon("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"),
     ]);
 
-    const node = el("div", { class: `message${grouped ? " message--grouped" : ""}`, dataset: { messageId: view.id } }, [
+    const node = el("div", { class: `message${grouped ? " message--grouped" : ""}${mentionsMe ? " message--mention" : ""}`, dataset: { messageId: view.id } }, [
       avatar,
       body,
       el("div", { class: "message__actions" }, [trigger]),
@@ -1872,6 +2159,72 @@
       });
   }
 
+  function notificationRow(member, status) {
+    const serverId = state.currentServerId;
+    const channelId = state.currentChannelId;
+    const input = el("input", { type: "checkbox", class: "switch__input", "aria-label": `${member.name} の通知` });
+    input.checked = member.enabled !== false;
+    const label = el("label", { class: "switch" }, [input, el("span", { class: "switch__track" }, [el("span", { class: "switch__thumb" })])]);
+    input.addEventListener("change", async () => {
+      const enabled = input.checked;
+      input.disabled = true;
+      try {
+        await api(`/api/servers/${serverId}/channels/${channelId}/notifications/${encodeURIComponent(member.id)}`, {
+          method: "PUT",
+          body: { enabled },
+        });
+        member.enabled = enabled;
+        status.textContent = `${member.name} の通知を${enabled ? "ON" : "OFF"}にしました。`;
+        status.dataset.kind = "success";
+      } catch (error) {
+        input.checked = !enabled;
+        status.textContent = error.message;
+        status.dataset.kind = "error";
+      } finally {
+        input.disabled = false;
+      }
+    });
+    const me = state.account && member.id === state.account.id;
+    return el("li", { class: "dialog__row", dataset: { memberId: member.id } }, [
+      el("div", { class: "avatar avatar--small", style: `background:${colorFor(member.id)}`, text: initialOf(member.name) }),
+      el("div", { class: "dialog__row-main" }, [
+        el("div", { class: "dialog__row-name", text: member.name }),
+        el("div", { class: "dialog__row-sub", text: `${member.id}${me ? " ・ 自分" : ""}` }),
+      ]),
+      label,
+    ]);
+  }
+
+  /**
+   * Admin only: switch channel notifications on or off for one member at a time.
+   * A mention always notifies, whatever this switch says.
+   */
+  function dialogChannelNotifications() {
+    if (!state.isAdmin || !state.currentServerId || !state.currentChannelId) return;
+    const channel = currentChannel();
+    const list = el("ul", { class: "dialog__list" });
+    const status = el("p", { class: "status-line" });
+    openDialog({
+      title: `通知設定${channel ? ` — #${channel.name}` : ""}`,
+      build: (body) => {
+        body.appendChild(el("p", { class: "dialog__note", text: "メンションされた場合は設定に関わらず強制通知されます。" }));
+        body.appendChild(list);
+        body.appendChild(status);
+      },
+      actions: [{ label: "閉じる" }],
+    });
+    api(`/api/servers/${state.currentServerId}/channels/${state.currentChannelId}/notifications`)
+      .then((data) => {
+        list.innerHTML = "";
+        for (const member of data.members || []) list.appendChild(notificationRow(member, status));
+        if (!(data.members || []).length) list.appendChild(el("li", { class: "dialog__row", text: "メンバーがいません。" }));
+      })
+      .catch((error) => {
+        status.textContent = error.message;
+        status.dataset.kind = "error";
+      });
+  }
+
   function dialogAllowed() {
     if (!state.isAdmin) return;
     const list = el("ul", { class: "dialog__list" });
@@ -1983,19 +2336,144 @@
         {
           label: "サインアウト",
           danger: true,
-          onClick: async () => {
-            try {
-              await window.OF8Account.logout();
-            } catch (error) {
-              console.error("[winetime] logout failed", error);
-            }
-            sessionStorage.removeItem(KEY_SESSION);
-            location.reload();
-          },
+          onClick: signOut,
         },
         { label: "閉じる" },
       ].filter(Boolean),
     });
+  }
+
+  /* -------------------------------------------------------------- mentions */
+
+  function closeMentionPopup() {
+    state.mention.open = false;
+    state.mention.items = [];
+    state.mention.index = 0;
+    state.mention.start = -1;
+    state.mention.end = -1;
+    const popup = $("mention-popup");
+    if (popup) {
+      popup.hidden = true;
+      popup.innerHTML = "";
+    }
+  }
+
+  /** Where the `@query` under the caret starts, or null when the caret is not in one. */
+  function mentionQuery() {
+    const input = $("composer-input");
+    if (!input) return null;
+    const caret = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const before = input.value.slice(0, caret);
+    const match = /(^|[\s(（])@([A-Za-z0-9_-]*)$/.exec(before);
+    if (!match) return null;
+    return { start: caret - match[2].length - 1, end: caret, query: match[2] };
+  }
+
+  function renderMentionPopup() {
+    const popup = $("mention-popup");
+    if (!popup) return;
+    popup.innerHTML = "";
+    if (!state.mention.open || !state.mention.items.length) {
+      popup.hidden = true;
+      return;
+    }
+    state.mention.items.forEach((member, index) => {
+      const active = index === state.mention.index;
+      const item = el(
+        "button",
+        {
+          class: `mention-popup__item${active ? " is-active" : ""}`,
+          type: "button",
+          role: "option",
+          "aria-selected": active ? "true" : "false",
+          dataset: { mentionId: member.id },
+        },
+        [
+          el("span", { class: "avatar avatar--small", style: `background:${colorFor(member.id)}`, text: initialOf(member.name) }),
+          el("span", { class: "mention-popup__main" }, [
+            el("span", { class: "mention-popup__name", text: member.name }),
+            el("span", { class: "mention-popup__id", text: member.id }),
+          ]),
+        ]
+      );
+      item.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        insertMention(member);
+      });
+      popup.appendChild(item);
+    });
+    popup.hidden = false;
+  }
+
+  function updateMentionPopup() {
+    const range = mentionQuery();
+    if (!range) {
+      closeMentionPopup();
+      return;
+    }
+    const query = range.query.toLowerCase();
+    const me = state.account && state.account.id;
+    const items = currentMembers()
+      .filter((member) => member.id !== me)
+      .filter((member) => !query || member.id.toLowerCase().startsWith(query) || String(member.name || "").toLowerCase().includes(query))
+      .slice(0, 8);
+    if (!items.length) {
+      closeMentionPopup();
+      return;
+    }
+    state.mention.open = true;
+    state.mention.items = items;
+    state.mention.start = range.start;
+    state.mention.end = range.end;
+    if (state.mention.index >= items.length || state.mention.index < 0) state.mention.index = 0;
+    renderMentionPopup();
+  }
+
+  /** Replace the half-typed `@query` with `@<userId> `, which the worker and peers resolve. */
+  function insertMention(member) {
+    const input = $("composer-input");
+    if (!input || !member) return;
+    const caret = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const start = state.mention.start >= 0 ? state.mention.start : caret;
+    const end = state.mention.end >= 0 ? state.mention.end : caret;
+    const inserted = `@${member.id} `;
+    input.value = `${input.value.slice(0, start)}${inserted}${input.value.slice(end)}`;
+    const next = start + inserted.length;
+    try {
+      input.setSelectionRange(next, next);
+    } catch {
+      /* ignore */
+    }
+    closeMentionPopup();
+    autoGrow();
+    input.focus();
+  }
+
+  function onComposerKeydown(event) {
+    if (state.mention.open) {
+      const items = state.mention.items;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        state.mention.index = (state.mention.index + delta + items.length) % items.length;
+        renderMentionPopup();
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && !event.isComposing && items[state.mention.index]) {
+        event.preventDefault();
+        insertMention(items[state.mention.index]);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMentionPopup();
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      sendMessage();
+    }
   }
 
   /* ---------------------------------------------------------------- send */
@@ -2014,14 +2492,17 @@
     const cid = state.currentChannelId;
     state.busy = true;
     $("btn-send").disabled = true;
+    closeMentionPopup();
     const id = newId();
     const ts = Date.now();
-    const meta = { sid, cid, id, uid: state.account.id, ts };
+    const known = new Set(currentMembers().map((member) => member.id));
+    const mentions = window.WinetimeCrypto.extractMentions(text).filter((uid) => known.has(uid));
+    const meta = { sid, cid, id, uid: state.account.id, ts, mentions };
     try {
       const sealed = await window.WinetimeCrypto.sealMessage(state.identity, state.serverKey, meta, text);
       const data = await api(`/api/servers/${sid}/channels/${cid}/messages`, {
         method: "POST",
-        body: { id, ts, iv: sealed.iv, ct: sealed.ct, sig: sealed.sig, pub: state.identity.ecdsa.pub },
+        body: { id, ts, iv: sealed.iv, ct: sealed.ct, sig: sealed.sig, pub: state.identity.ecdsa.pub, mentions },
       });
       input.value = "";
       autoGrow();
@@ -2049,6 +2530,23 @@
   }
 
   /* ---------------------------------------------------------------- boot */
+
+  async function signOut() {
+    // The Service Worker must not keep a usable server key after the account leaves.
+    await clearPushKeys().catch(() => {});
+    try {
+      await window.OF8Account.logout();
+    } catch (error) {
+      console.error("[winetime] logout failed", error);
+    }
+    try {
+      sessionStorage.removeItem(KEY_SESSION);
+      localStorage.removeItem(KEY_ACCOUNT);
+    } catch {
+      /* ignore */
+    }
+    location.reload();
+  }
 
   async function login() {
     setStatus("login-status", "0F8 のログイン画面を開いています…");
@@ -2089,33 +2587,70 @@
     await refreshServers();
     showView("app");
     applyRole();
+
+    // Notification keys belong to one account: a different account wipes them first.
+    try {
+      const lastId = localStorage.getItem(KEY_ACCOUNT);
+      if (lastId && lastId !== state.account.id) await clearPushKeys();
+      localStorage.setItem(KEY_ACCOUNT, state.account.id);
+    } catch {
+      /* storage unavailable */
+    }
+    wireServiceWorkerMessages();
+    await ensureServiceWorker();
+    await syncPushState();
+
     const joinedSid = await processPendingInvite();
     if (joinedSid) {
       await refreshServers();
       await selectServer(joinedSid);
-      return;
-    }
-    const first = state.servers[0];
-    if (first) {
-      await selectServer(first.id);
     } else {
-      showNoServers();
+      const first = state.servers[0];
+      if (first) {
+        await selectServer(first.id);
+      } else {
+        showNoServers();
+      }
     }
+    await applyDeepLink();
+  }
+
+  /** `?sid=...&cid=...` — where a notification tap lands. */
+  function readDeepLink() {
+    try {
+      const params = new URLSearchParams(location.search);
+      const sid = params.get("sid");
+      if (!sid) return null;
+      return { sid, cid: params.get("cid") };
+    } catch {
+      return null;
+    }
+  }
+
+  async function applyDeepLink() {
+    const link = readDeepLink();
+    if (!link) return false;
+    const server = state.servers.find((s) => s.id === link.sid);
+    if (!server) return false;
+    try {
+      const url = new URL(location.href);
+      url.searchParams.delete("sid");
+      url.searchParams.delete("cid");
+      history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch {
+      /* ignore */
+    }
+    if (state.currentServerId !== server.id) await selectServer(server.id);
+    if (link.cid && server.channels.some((channel) => channel.id === link.cid)) await selectChannel(link.cid);
+    return true;
   }
 
   function bindEvents() {
     $("btn-login").addEventListener("click", login);
     $("btn-denied-retry").addEventListener("click", () => enterApp().catch((error) => fatal(error.message)));
-    $("btn-denied-logout").addEventListener("click", async () => {
-      try {
-        await window.OF8Account.logout();
-      } catch {
-        /* ignore */
-      }
-      sessionStorage.removeItem(KEY_SESSION);
-      location.reload();
-    });
+    $("btn-denied-logout").addEventListener("click", signOut);
     $("btn-theme").addEventListener("click", cycleTheme);
+    $("btn-notify").addEventListener("click", togglePush);
     $("btn-create-server").addEventListener("click", dialogCreateServer);
     $("btn-create-channel").addEventListener("click", dialogCreateChannel);
     $("btn-invite").addEventListener("click", dialogInvite);
@@ -2131,6 +2666,7 @@
         return;
       }
       openMenu($("btn-more"), [
+        { label: "通知設定", onClick: dialogChannelNotifications },
         { label: "チャンネルを削除", onClick: dialogDeleteChannel },
         { label: "サーバーを削除", danger: true, onClick: dialogDeleteServer },
         { label: "許可ユーザー", onClick: dialogAllowed },
@@ -2145,13 +2681,14 @@
       event.preventDefault();
       sendMessage();
     });
-    $("composer-input").addEventListener("input", autoGrow);
-    $("composer-input").addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        sendMessage();
-      }
+    $("composer-input").addEventListener("input", () => {
+      autoGrow();
+      updateMentionPopup();
     });
+    $("composer-input").addEventListener("click", () => {
+      if (state.mention.open) updateMentionPopup();
+    });
+    $("composer-input").addEventListener("keydown", onComposerKeydown);
     $("emoji-custom-form").addEventListener("submit", (event) => {
       event.preventDefault();
       const input = $("emoji-custom-input");
@@ -2179,10 +2716,12 @@
       if (!menu.hidden && !menu.contains(target) && !(target.closest && target.closest("#btn-more"))) closeMenu();
       const picker = $("emoji-picker");
       if (!picker.hidden && !picker.contains(target) && !(target.closest && target.closest(".reaction-trigger"))) closePicker();
+      if (state.mention.open && !(target.closest && target.closest(".composer"))) closeMentionPopup();
     });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       if (!$("dialog-scrim").hidden) closeDialog();
+      else if (state.mention.open) closeMentionPopup();
       else if (!$("app-menu").hidden) closeMenu();
       else if (!$("emoji-picker").hidden) closePicker();
     });

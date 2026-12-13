@@ -95,6 +95,36 @@
     return toB64Url(randomBytes(32));
   }
 
+  /* ------------------------------------------------------------- mentions */
+
+  const MENTION_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+  /**
+   * Canonical mention list, identical to the Worker's normalizeMentions: valid ids,
+   * de-duplicated and sorted, so the signed AAD never depends on typing order.
+   */
+  function normalizeMentions(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    for (const raw of list) {
+      const id = typeof raw === "string" ? raw.trim() : "";
+      if (!MENTION_ID.test(id)) continue;
+      if (out.includes(id)) continue;
+      out.push(id);
+      if (out.length >= 50) break;
+    }
+    return out.sort();
+  }
+
+  /** Every `@id` token in a text, canonicalised. Callers filter it to real members. */
+  function extractMentions(text) {
+    const found = [];
+    const pattern = /@([A-Za-z0-9_-]{1,64})/g;
+    let match;
+    while ((match = pattern.exec(String(text || ""))) !== null) found.push(match[1]);
+    return normalizeMentions(found);
+  }
+
   /**
    * AES-GCM key for one invite link: HKDF-SHA256 over the secret bytes, bound to the server id.
    * The secret never leaves the browser, so the Worker can store the wrapped key but not open it.
@@ -136,7 +166,9 @@
   }
 
   function messageAad(meta) {
-    return `wt1|${meta.sid}|${meta.cid}|${meta.id}|${meta.uid}|${meta.ts}`;
+    const base = `wt1|${meta.sid}|${meta.cid}|${meta.id}|${meta.uid}|${meta.ts}`;
+    const mentions = normalizeMentions(meta.mentions);
+    return mentions.length ? `${base}|m:${mentions.join(",")}` : base;
   }
 
   function reactionAad(meta) {
@@ -212,6 +244,8 @@
     openReaction,
     messageAad,
     reactionAad,
+    normalizeMentions,
+    extractMentions,
     toB64,
     fromB64,
     toB64Url,

@@ -1,0 +1,16 @@
+{
+  "name": "Winetime",
+  "short_name": "Winetime",
+  "description": "招待制・端末間暗号化チャット。メッセージは端末で暗号化・署名され、サーバーには暗号文だけが保存されます。",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#eeeeee",
+  "theme_color": "#1976D2",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
