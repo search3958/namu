@@ -1501,3 +1501,8 @@ a {
 .appbar .icon-button.is-on {
   color: #ffe082;
 }
+
+/* The notification button joins the app bar; the server name gives way first. */
+.appbar__server {
+  min-width: 0;
+}
