@@ -3,6 +3,9 @@
  *   - sign in with 0F8, then talk to the Worker with its own short-lived session token
  *   - identity keys live in the 0F8 account (not localStorage)
  *   - channels: history over REST, live updates over Durable Object WebSocket
+ *   - roles: admins create/delete servers and channels, invite people and manage the allow list;
+ *     regular users send messages, create channels and react
+ *   - messages and reactions are decrypted and signature-checked in the browser only
  */
 (function () {
   "use strict";
@@ -12,7 +15,10 @@
   const KEY_IDENTITY = "winetime.identity.v1";
   const KEY_SERVER_KEYS = "winetime.serverkeys.v1";
   const KEY_SESSION = "winetime.session.v1";
+  const KEY_THEME = "winetime.theme.v1";
   const HISTORY_LIMIT = 60;
+  const THEME_MODES = ["system", "light", "dark"];
+  const QUICK_EMOJI = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 
   const state = {
     account: null,
@@ -33,6 +39,11 @@
     lastMessage: null,
     channelMemory: {},
     busy: false,
+    theme: "system",
+    messageNodes: new Map(),
+    pickerTarget: null,
+    busyReactions: new Set(),
+    snackTimer: null,
   };
 
   /* ------------------------------------------------------------- helpers */
@@ -58,6 +69,16 @@
     return node;
   }
 
+  function svgIcon(path) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", path);
+    svg.appendChild(p);
+    return svg;
+  }
+
   function showView(name) {
     for (const id of ["view-loading", "view-login", "view-denied", "view-app"]) {
       $(id).hidden = id !== `view-${name}`;
@@ -76,6 +97,16 @@
     $("fatal-status").textContent = message;
     $("fatal-status").dataset.kind = "error";
     showView("loading");
+  }
+
+  function showSnackbar(message) {
+    const node = $("snackbar");
+    node.textContent = message;
+    node.hidden = false;
+    clearTimeout(state.snackTimer);
+    state.snackTimer = setTimeout(() => {
+      node.hidden = true;
+    }, 5200);
   }
 
   function initialOf(name) {
@@ -117,6 +148,78 @@
     if (!rotated || !rotated.token || !rotated.signature) return;
     document.cookie = `__Host-of8_access_token=${encodeURIComponent(rotated.token)}; Max-Age=259200; Path=/; Secure; SameSite=Strict`;
     document.cookie = `__Host-of8_access_signature=${encodeURIComponent(rotated.signature)}; Max-Age=259200; Path=/; Secure; SameSite=Strict`;
+  }
+
+  /* --------------------------------------------------------------- theme */
+
+  function readTheme() {
+    try {
+      const saved = localStorage.getItem(KEY_THEME);
+      if (THEME_MODES.includes(saved)) return saved;
+    } catch {
+      /* ignore */
+    }
+    return "system";
+  }
+
+  function systemPrefersDark() {
+    try {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    } catch {
+      return false;
+    }
+  }
+
+  function themeIcon(mode) {
+    if (mode === "dark") return "M9 2c-1.05 0-2.05.16-3 .46 4.06 1.27 7 5.06 7 9.54 0 4.48-2.94 8.27-7 9.54.95.3 1.95.46 3 .46 5.52 0 10-4.48 10-10S14.52 2 9 2z";
+    if (mode === "light") return "M6.76 4.84l-1.8-1.79-1.41 1.41 1.79 1.79 1.42-1.41zM4 10.5H1v2h3v-2zm9-9.95h-2V3.5h2V.55zm7.45 3.91l-1.41-1.41-1.79 1.79 1.41 1.41 1.79-1.79zm-3.21 13.7l1.79 1.8 1.41-1.41-1.8-1.79-1.4 1.4zM20 10.5v2h3v-2h-3zm-8-5c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6-2.69-6-6-6zm-1 16.95h2V19.5h-2v2.95zm-7.45-3.91l1.41 1.41 1.79-1.8-1.41-1.41-1.79 1.8z";
+    return "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18V4c4.42 0 8 3.58 8 8s-3.58 8-8 8z";
+  }
+
+  function updateThemeButton(mode) {
+    const button = $("btn-theme");
+    if (!button) return;
+    const path = $("theme-icon") && $("theme-icon").querySelector("path");
+    if (path) path.setAttribute("d", themeIcon(mode));
+    const labels = { system: "端末の設定", light: "ライト", dark: "ダーク" };
+    button.title = `テーマ: ${labels[mode] || mode}`;
+    button.setAttribute("aria-label", `テーマを切り替える（現在: ${labels[mode] || mode}）`);
+  }
+
+  function applyTheme(mode) {
+    const next = THEME_MODES.includes(mode) ? mode : "system";
+    state.theme = next;
+    const dark = next === "dark" || (next === "system" && systemPrefersDark());
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme-mode", next);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", dark ? "#212121" : "#1976D2");
+    try {
+      localStorage.setItem(KEY_THEME, next);
+    } catch {
+      /* ignore */
+    }
+    updateThemeButton(next);
+  }
+
+  function cycleTheme() {
+    const next = THEME_MODES[(THEME_MODES.indexOf(state.theme) + 1) % THEME_MODES.length];
+    applyTheme(next);
+    showSnackbar(`テーマ: ${next === "system" ? "端末の設定" : next === "light" ? "ライト" : "ダーク"}`);
+  }
+
+  function watchSystemTheme() {
+    try {
+      if (!window.matchMedia) return;
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      const onChange = () => {
+        if (state.theme === "system") applyTheme("system");
+      };
+      if (mq.addEventListener) mq.addEventListener("change", onChange);
+      else if (mq.addListener) mq.addListener(onChange);
+    } catch {
+      /* ignore */
+    }
   }
 
   /* -------------------------------------------------------------- errors */
@@ -303,17 +406,189 @@
     return shared;
   }
 
+  /* ------------------------------------------------------- rich text (MD) */
+
+  const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(~~[^~\n]+~~)|((?<![\w*])\*(?![\s*])[^*\n]+?\*(?![\w*]))|((?<![\w_])_(?![\s_])[^_\n]+?_(?![\w_]))|(https?:\/\/[^\s<>"'`]+)/;
+  const TRAILING_PUNCT = /[.,;:!?'"“”’)。、…]/;
+  const CLOSERS = { ")": "(", "]": "[", "}": "{" };
+
+  function trimUrl(raw) {
+    let url = String(raw);
+    while (url.length && TRAILING_PUNCT.test(url[url.length - 1])) url = url.slice(0, -1);
+    for (;;) {
+      const last = url[url.length - 1];
+      const opener = CLOSERS[last];
+      if (!opener) break;
+      const opens = (url.match(new RegExp(`\\${opener}`, "g")) || []).length;
+      const closes = (url.match(new RegExp(`\\${last}`, "g")) || []).length;
+      if (closes <= opens) break;
+      url = url.slice(0, -1);
+    }
+    return url;
+  }
+
+  /** Only http(s) URLs ever become links — javascript: and friends stay plain text. */
+  function safeHref(raw) {
+    try {
+      const parsed = new URL(String(raw));
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") return String(raw);
+    } catch {
+      /* not a URL */
+    }
+    return null;
+  }
+
+  function appendLink(container, raw) {
+    const href = safeHref(raw);
+    if (!href) {
+      container.appendChild(document.createTextNode(raw));
+      return;
+    }
+    container.appendChild(el("a", { class: "md-link", href, target: "_blank", rel: "noopener noreferrer", text: raw }));
+  }
+
+  /** Inline markdown: code, bold, italic, strike and links. Every literal is a text node. */
+  function appendInline(container, text) {
+    let rest = String(text);
+    let guard = 0;
+    while (rest && guard++ < 800) {
+      const match = INLINE_RE.exec(rest);
+      if (!match) {
+        container.appendChild(document.createTextNode(rest));
+        return;
+      }
+      if (match.index > 0) container.appendChild(document.createTextNode(rest.slice(0, match.index)));
+      const token = match[0];
+      if (token.startsWith("`")) {
+        container.appendChild(el("code", { class: "md-code-inline", text: token.slice(1, -1) }));
+      } else if (token.startsWith("**")) {
+        container.appendChild(el("strong", { class: "md-bold", text: token.slice(2, -2) }));
+      } else if (token.startsWith("~~")) {
+        container.appendChild(el("del", { class: "md-strike", text: token.slice(2, -2) }));
+      } else if (token.startsWith("*")) {
+        container.appendChild(el("em", { class: "md-italic", text: token.slice(1, -1) }));
+      } else if (token.startsWith("_")) {
+        container.appendChild(el("em", { class: "md-italic", text: token.slice(1, -1) }));
+      } else {
+        const trimmed = trimUrl(token);
+        const tail = token.slice(trimmed.length);
+        if (trimmed) appendLink(container, trimmed);
+        if (tail) container.appendChild(document.createTextNode(tail));
+      }
+      rest = rest.slice(match.index + token.length);
+    }
+    if (rest) container.appendChild(document.createTextNode(rest));
+  }
+
+  function splitFences(text) {
+    const parts = [];
+    const fence = /```([A-Za-z0-9+#._-]*)[ \t]*\r?\n?([\s\S]*?)```/g;
+    let last = 0;
+    let match;
+    while ((match = fence.exec(text))) {
+      if (match.index > last) parts.push({ type: "text", value: text.slice(last, match.index) });
+      parts.push({ type: "code", lang: match[1] || "", value: match[2].replace(/\n$/, "") });
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) parts.push({ type: "text", value: text.slice(last) });
+    return parts;
+  }
+
+  function renderBlocks(container, text) {
+    const lines = String(text).split("\n");
+    let index = 0;
+    let paragraph = [];
+    const flush = () => {
+      if (!paragraph.length) return;
+      const node = el("div", { class: "md-p" });
+      paragraph.forEach((line, i) => {
+        if (i) node.appendChild(document.createTextNode("\n"));
+        appendInline(node, line);
+      });
+      container.appendChild(node);
+      paragraph = [];
+    };
+    while (index < lines.length) {
+      const line = lines[index];
+      if (/^>\s?/.test(line)) {
+        flush();
+        const quote = el("blockquote", { class: "md-quote" });
+        let first = true;
+        while (index < lines.length && /^>\s?/.test(lines[index])) {
+          if (!first) quote.appendChild(document.createTextNode("\n"));
+          appendInline(quote, lines[index].replace(/^>\s?/, ""));
+          first = false;
+          index += 1;
+        }
+        container.appendChild(quote);
+        continue;
+      }
+      if (/^[-*•]\s+/.test(line)) {
+        flush();
+        const list = el("ul", { class: "md-list" });
+        while (index < lines.length && /^[-*•]\s+/.test(lines[index])) {
+          const item = el("li", null);
+          appendInline(item, lines[index].replace(/^[-*•]\s+/, ""));
+          list.appendChild(item);
+          index += 1;
+        }
+        container.appendChild(list);
+        continue;
+      }
+      if (/^\d+\.\s+/.test(line)) {
+        flush();
+        const list = el("ol", { class: "md-list md-list--ordered" });
+        while (index < lines.length && /^\d+\.\s+/.test(lines[index])) {
+          const item = el("li", null);
+          appendInline(item, lines[index].replace(/^\d+\.\s+/, ""));
+          list.appendChild(item);
+          index += 1;
+        }
+        container.appendChild(list);
+        continue;
+      }
+      if (line.trim() === "") {
+        flush();
+        index += 1;
+        continue;
+      }
+      paragraph.push(line);
+      index += 1;
+    }
+    flush();
+  }
+
+  /** Render a message body as DOM only — raw HTML in a message never becomes markup. */
+  function renderRichText(container, text) {
+    for (const part of splitFences(String(text))) {
+      if (part.type === "code") {
+        const block = el("pre", { class: "md-code" });
+        block.appendChild(el("code", { text: part.value }));
+        container.appendChild(block);
+      } else {
+        renderBlocks(container, part.value);
+      }
+    }
+  }
+
   /* --------------------------------------------------------------- views */
 
   function renderAccount() {
     $("account-initial").textContent = initialOf(state.account && state.account.name);
   }
 
+  function applyRole() {
+    $("btn-create-server").hidden = !state.isAdmin;
+    $("btn-invite").hidden = !state.isAdmin;
+    $("btn-more").hidden = !state.isAdmin;
+    if (!state.isAdmin) closeMenu();
+  }
+
   function renderServers() {
     const list = $("server-list");
     list.innerHTML = "";
     if (!state.servers.length) {
-      list.appendChild(el("li", { class: "nav-item", style: "color:var(--text-secondary);cursor:default" }, ["サーバーがありません"]));
+      list.appendChild(el("li", { class: "nav-empty", text: "サーバーがありません" }));
       return;
     }
     for (const server of state.servers) {
@@ -339,10 +614,12 @@
     const list = $("channel-list");
     list.innerHTML = "";
     const server = state.servers.find((s) => s.id === state.currentServerId);
+    const canCreate = Boolean(server);
+    $("btn-create-channel").disabled = !canCreate;
     if (!server) {
-      list.appendChild(el("li", { class: "nav-item", style: "color:var(--text-secondary);cursor:default" }, ["サーバーを選択"]));
+      list.appendChild(el("li", { class: "nav-empty", text: "サーバーを選択" }));
     } else if (!server.channels.length) {
-      list.appendChild(el("li", { class: "nav-item", style: "color:var(--text-secondary);cursor:default" }, ["チャンネルがありません"]));
+      list.appendChild(el("li", { class: "nav-empty", text: "チャンネルがありません" }));
     } else {
       for (const channel of server.channels) {
         const selected = channel.id === state.currentChannelId;
@@ -374,6 +651,23 @@
     $("composer").hidden = show || !state.currentChannelId;
   }
 
+  function showNoServers() {
+    state.currentServerId = null;
+    state.currentChannelId = null;
+    renderServers();
+    renderChannels();
+    const inner = $("message-inner");
+    inner.innerHTML = "";
+    const head = el("div", { class: "messages__empty" }, [
+      el("p", { text: state.isAdmin ? "サーバーがありません。「サーバーを作成」から始めてください。" : "参加しているサーバーがありません。管理者に招待を依頼してください。" }),
+    ]);
+    inner.appendChild(head);
+    $("channel-name").textContent = "チャンネル未選択";
+    $("channel-meta").textContent = "";
+    $("composer").hidden = true;
+    setConnectionState("サーバーなし");
+  }
+
   /* ------------------------------------------------------------- servers */
 
   async function refreshServers() {
@@ -397,7 +691,10 @@
   async function selectChannel(channelId, options = {}) {
     clearKeyPoll();
     closeSocket();
+    closePicker();
+    closeMenu();
     state.currentChannelId = channelId;
+    state.messageNodes.clear();
     if (state.currentServerId) state.channelMemory[state.currentServerId] = channelId;
     renderChannels();
 
@@ -443,6 +740,7 @@
     const rows = data.messages || [];
     const inner = $("message-inner");
     inner.innerHTML = "";
+    state.messageNodes.clear();
     if (!rows.length) {
       inner.appendChild(el("div", { class: "messages__empty", text: "まだメッセージはありません。最初の1通を送ってみましょう。" }));
       return;
@@ -456,6 +754,44 @@
     scrollToBottom();
   }
 
+  async function decryptReactionRow(row) {
+    if (!state.serverKey || !row) return null;
+    let pub = null;
+    try {
+      pub = typeof row.pub === "string" ? JSON.parse(row.pub) : row.pub;
+    } catch {
+      pub = null;
+    }
+    if (!pub) return null;
+    const meta = {
+      sid: row.sid || state.currentServerId,
+      cid: row.cid || state.currentChannelId,
+      mid: row.mid,
+      id: row.id,
+      uid: row.uid,
+      ts: row.ts,
+      iv: row.iv,
+      ct: row.ct,
+      sig: row.sig,
+    };
+    try {
+      const opened = await window.WinetimeCrypto.openReaction(pub, state.serverKey, meta);
+      if (!opened.ok || !opened.text) return null;
+      return { id: row.id, uid: row.uid, emoji: opened.text, mine: row.uid === (state.account && state.account.id) };
+    } catch {
+      return null;
+    }
+  }
+
+  async function decryptReactions(rows) {
+    const out = [];
+    for (const row of rows || []) {
+      const reaction = await decryptReactionRow(row);
+      if (reaction) out.push(reaction);
+    }
+    return out;
+  }
+
   async function toMessageView(row) {
     const meta = { sid: state.currentServerId, cid: state.currentChannelId, id: row.id, uid: row.uid, ts: row.ts, iv: row.iv, ct: row.ct, sig: row.sig };
     let pub = null;
@@ -464,23 +800,35 @@
     } catch {
       pub = null;
     }
-    const view = { id: row.id, uid: row.uid, name: row.name || row.uid, ts: row.ts, text: "", verified: false, error: "" };
+    const view = { id: row.id, uid: row.uid, name: row.name || row.uid, ts: row.ts, text: "", verified: false, error: "", reactions: [] };
+    return hydrateMessage(view, meta, pub, row);
+  }
+
+  async function hydrateMessage(view, meta, pub, row) {
+    const reactionsPromise = decryptReactions(row && row.reactions);
     if (!state.serverKey) {
       view.error = "鍵がないため復号できません。";
+      view.reactions = await reactionsPromise;
       return view;
     }
     if (!pub) {
       view.error = "送信者の公開鍵がありません。";
+      view.reactions = await reactionsPromise;
       return view;
     }
-    const opened = await window.WinetimeCrypto.openMessage(pub, state.serverKey, meta);
-    if (opened.ok) {
-      view.text = opened.text;
-      view.verified = true;
-    } else {
-      view.error = opened.reason === "signature" ? "署名の検証に失敗しました。" : "復号できませんでした。";
-      view.verified = false;
+    try {
+      const opened = await window.WinetimeCrypto.openMessage(pub, state.serverKey, meta);
+      if (opened.ok) {
+        view.text = opened.text;
+        view.verified = true;
+      } else {
+        view.error = opened.reason === "signature" ? "署名の検証に失敗しました。" : "復号できませんでした。";
+        view.verified = false;
+      }
+    } catch (error) {
+      view.error = "復号できませんでした。";
     }
+    view.reactions = await reactionsPromise;
     return view;
   }
 
@@ -496,29 +844,173 @@
         el("span", { class: "message__name", text: view.name }),
         el("time", { class: "message__time", text: formatTime(view.ts) }),
         view.verified
-          ? el("span", { class: "message__verified", title: "電子署名を検証済み" }, [shieldIcon()])
+          ? el("span", { class: "message__verified", title: "電子署名を検証済み" }, [svgIcon("M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1.2 15.4L7 12.6l1.4-1.4 2.4 2.4 5.2-5.2 1.4 1.4-6.6 6.6z")])
           : view.error
-          ? el("span", { class: "message__time", style: "color:var(--error)", text: "未検証" })
+          ? el("span", { class: "message__time message__time--error", text: "未検証" })
           : null,
       ]);
       body.appendChild(head);
     }
-    body.appendChild(
-      view.error
-        ? el("div", { class: "message__text message__text--error", text: view.error })
-        : el("div", { class: "message__text", text: view.text })
-    );
-    return el("div", { class: `message${grouped ? " message--grouped" : ""}`, title: grouped ? formatTime(view.ts) : null }, [avatar, body]);
+
+    const textNode = el("div", { class: `message__text${view.error ? " message__text--error" : ""}` });
+    if (view.error) textNode.textContent = view.error;
+    else renderRichText(textNode, view.text);
+    body.appendChild(textNode);
+
+    const reactions = el("div", { class: "message__reactions" });
+    body.appendChild(reactions);
+
+    const trigger = el("button", { class: "reaction-trigger", type: "button", title: "リアクションを付ける", "aria-label": "リアクションを付ける" }, [
+      svgIcon("M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"),
+    ]);
+
+    const node = el("div", { class: `message${grouped ? " message--grouped" : ""}`, dataset: { messageId: view.id } }, [
+      avatar,
+      body,
+      el("div", { class: "message__actions" }, [trigger]),
+    ]);
+    trigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openPicker(trigger, view, node);
+    });
+
+    state.messageNodes.set(view.id, { view, node });
+    paintReactions(node, view);
+    return node;
   }
 
-  function shieldIcon() {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-1.2 15.4L7 12.6l1.4-1.4 2.4 2.4 5.2-5.2 1.4 1.4-6.6 6.6z");
-    svg.appendChild(path);
-    return svg;
+  /* ----------------------------------------------------------- reactions */
+
+  function reactionGroups(view) {
+    const groups = new Map();
+    for (const reaction of view.reactions || []) {
+      if (!reaction.emoji) continue;
+      const group = groups.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false, mineId: null };
+      group.count += 1;
+      if (reaction.mine) {
+        group.mine = true;
+        group.mineId = reaction.id;
+      }
+      groups.set(reaction.emoji, group);
+    }
+    return [...groups.values()];
+  }
+
+  function paintReactions(node, view) {
+    const bar = node.querySelector(".message__reactions");
+    if (!bar) return;
+    bar.innerHTML = "";
+    const groups = reactionGroups(view);
+    bar.hidden = !groups.length;
+    for (const group of groups) {
+      const chip = el("button", {
+        class: `reaction-chip${group.mine ? " is-mine" : ""}`,
+        type: "button",
+        title: group.mine ? "自分のリアクションを取り消す" : "リアクションを付ける",
+      });
+      chip.appendChild(el("span", { class: "reaction-chip__emoji", text: group.emoji }));
+      chip.appendChild(el("span", { class: "reaction-chip__count", text: String(group.count) }));
+      chip.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleReaction(view, group.emoji, node);
+      });
+      bar.appendChild(chip);
+    }
+  }
+
+  async function toggleReaction(view, emoji, node) {
+    const key = `${view.id}:${emoji}`;
+    if (state.busyReactions.has(key)) return;
+    if (!state.serverKey) {
+      showSnackbar("暗号鍵がないためリアクションできません。");
+      return;
+    }
+    state.busyReactions.add(key);
+    try {
+      const mine = (view.reactions || []).find((r) => r.mine && r.emoji === emoji);
+      if (mine) {
+        await api(`/api/servers/${state.currentServerId}/channels/${state.currentChannelId}/messages/${view.id}/reactions/${mine.id}`, { method: "DELETE" });
+        view.reactions = view.reactions.filter((r) => r.id !== mine.id);
+        paintReactions(node, view);
+        return;
+      }
+      const id = crypto.randomUUID().replace(/-/g, "");
+      const ts = Date.now();
+      const meta = { sid: state.currentServerId, cid: state.currentChannelId, mid: view.id, id, uid: state.account.id, ts };
+      const sealed = await window.WinetimeCrypto.sealReaction(state.identity, state.serverKey, meta, emoji);
+      await api(`/api/servers/${state.currentServerId}/channels/${state.currentChannelId}/messages/${view.id}/reactions`, {
+        method: "POST",
+        body: { id, ts, iv: sealed.iv, ct: sealed.ct, sig: sealed.sig, pub: state.identity.ecdsa.pub },
+      });
+      if (!view.reactions.some((r) => r.id === id)) {
+        view.reactions.push({ id, uid: state.account.id, emoji, mine: true });
+      }
+      paintReactions(node, view);
+    } catch (error) {
+      showSnackbar(`リアクションできませんでした: ${error.message}`);
+    } finally {
+      state.busyReactions.delete(key);
+    }
+  }
+
+  /* ----------------------------------------------------------- picker/menu */
+
+  function openPicker(anchor, view, node) {
+    const picker = $("emoji-picker");
+    state.pickerTarget = { view, node };
+    picker.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const width = 232;
+    const left = Math.max(8, Math.min(rect.right - width, (window.innerWidth || 1024) - width - 8));
+    const top = Math.min((rect.bottom || 0) + 6, ((window.innerHeight || 768) - 210));
+    picker.style.left = `${Math.round(left)}px`;
+    picker.style.top = `${Math.round(Math.max(8, top))}px`;
+    const grid = $("emoji-grid");
+    grid.innerHTML = "";
+    const mineEmoji = new Set((view.reactions || []).filter((r) => r.mine).map((r) => r.emoji));
+    for (const emoji of QUICK_EMOJI) {
+      const button = el("button", {
+        class: `picker__emoji${mineEmoji.has(emoji) ? " is-mine" : ""}`,
+        type: "button",
+        text: emoji,
+        "aria-label": `リアクション ${emoji}`,
+      });
+      button.addEventListener("click", () => {
+        closePicker();
+        toggleReaction(view, emoji, node);
+      });
+      grid.appendChild(button);
+    }
+  }
+
+  function closePicker() {
+    const picker = $("emoji-picker");
+    if (picker) picker.hidden = true;
+    state.pickerTarget = null;
+  }
+
+  function openMenu(anchor, items) {
+    const menu = $("app-menu");
+    menu.innerHTML = "";
+    for (const item of items) {
+      const button = el("button", { class: `menu__item${item.danger ? " menu__item--danger" : ""}`, type: "button", role: "menuitem", text: item.label });
+      button.addEventListener("click", () => {
+        closeMenu();
+        item.onClick();
+      });
+      menu.appendChild(button);
+    }
+    menu.hidden = false;
+    const rect = anchor.getBoundingClientRect();
+    const width = 200;
+    const left = Math.max(8, Math.min(rect.right - width, (window.innerWidth || 1024) - width - 8));
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round((rect.bottom || 0) + 4)}px`;
+  }
+
+  function closeMenu() {
+    const menu = $("app-menu");
+    if (menu) menu.hidden = true;
   }
 
   function scrollToBottom() {
@@ -535,7 +1027,6 @@
       state.keyPollCount += 1;
       if (state.keyPollCount > 15) {
         clearKeyPoll();
-        setStatus("login-status", "");
         return;
       }
       const key = await loadServerKey(state.currentServerId).catch(() => null);
@@ -586,6 +1077,10 @@
       })
       .catch((error) => {
         console.error("[winetime] ticket failed", error);
+        if (error && error.status === 404) {
+          onChannelDeleted({ cid, sid, name: "" });
+          return;
+        }
         setConnectionState("接続できませんでした");
         scheduleReconnect(sid, cid);
       });
@@ -621,16 +1116,91 @@
     } catch {
       return;
     }
-    if (!data || data.type !== "message" || !data.message) return;
+    if (!data || typeof data.type !== "string") return;
     if (`${sid}:${cid}` !== state.socketRoom) return;
-    const view = await toMessageView(data.message);
-    const inner = $("message-inner");
-    const empty = inner.querySelector(".messages__empty");
-    if (empty) inner.innerHTML = "";
-    const node = renderMessageNode(view, state.lastMessage);
-    inner.appendChild(node);
-    state.lastMessage = view;
-    scrollToBottom();
+
+    if (data.type === "message" && data.message) {
+      const view = await toMessageView(data.message);
+      const inner = $("message-inner");
+      const empty = inner.querySelector(".messages__empty");
+      if (empty) inner.innerHTML = "";
+      const node = renderMessageNode(view, state.lastMessage);
+      inner.appendChild(node);
+      state.lastMessage = view;
+      scrollToBottom();
+      return;
+    }
+
+    if (data.type === "reaction" && data.reaction) {
+      const entry = state.messageNodes.get(data.reaction.mid);
+      if (!entry) return;
+      const reaction = await decryptReactionRow(data.reaction);
+      if (!reaction) return;
+      if (entry.view.reactions.some((r) => r.id === reaction.id)) return;
+      entry.view.reactions.push(reaction);
+      paintReactions(entry.node, entry.view);
+      return;
+    }
+
+    if (data.type === "reaction-remove" && data.reaction) {
+      const entry = state.messageNodes.get(data.reaction.mid);
+      if (!entry) return;
+      const before = entry.view.reactions.length;
+      entry.view.reactions = entry.view.reactions.filter((r) => r.id !== data.reaction.id);
+      if (entry.view.reactions.length !== before) paintReactions(entry.node, entry.view);
+      return;
+    }
+
+    if (data.type === "channel-deleted") {
+      onChannelDeleted(data);
+      return;
+    }
+
+    if (data.type === "server-deleted") {
+      onServerDeleted(data);
+    }
+  }
+
+  async function onChannelDeleted(data) {
+    closeSocket();
+    state.currentChannelId = null;
+    showSnackbar(data && data.name ? `チャンネル「${data.name}」が削除されました。` : "チャンネルが削除されました。");
+    try {
+      await refreshServers();
+    } catch (error) {
+      console.error("[winetime] refresh after channel delete failed", error);
+      return;
+    }
+    const server = state.servers.find((s) => s.id === state.currentServerId);
+    if (!server) {
+      await onServerGone();
+      return;
+    }
+    const next = server.channels[0];
+    if (next) await selectChannel(next.id);
+    else await selectChannel(null);
+  }
+
+  async function onServerDeleted(data) {
+    closeSocket();
+    showSnackbar(data && data.name ? `サーバー「${data.name}」が削除されました。` : "サーバーが削除されました。");
+    try {
+      await refreshServers();
+    } catch (error) {
+      console.error("[winetime] refresh after server delete failed", error);
+      return;
+    }
+    await onServerGone();
+  }
+
+  async function onServerGone() {
+    if (!state.servers.length) {
+      showNoServers();
+      return;
+    }
+    if (!state.servers.some((s) => s.id === state.currentServerId)) {
+      await selectServer(state.servers[0].id);
+    }
   }
 
   /* ------------------------------------------------------------- dialogs */
@@ -643,14 +1213,13 @@
     const actions = $("dialog-actions");
     actions.innerHTML = "";
     for (const action of options.actions || []) {
-      const button = el("button", {
-        type: "button",
-        class: action.primary ? "contained-button" : `text-button${action.danger ? " text-button--danger" : ""}`,
-        text: action.label,
-      });
+      const classes = action.primary
+        ? `contained-button${action.danger ? " contained-button--danger" : ""}`
+        : `flat-button${action.danger ? " flat-button--danger" : ""}`;
+      const button = el("button", { type: "button", class: classes, text: action.label });
       button.addEventListener("click", () => {
         Promise.resolve(action.onClick ? action.onClick({ close: closeDialog, button }) : closeDialog()).catch((error) => {
-          setStatus("login-status", error.message || String(error), "error");
+          showSnackbar(error.message || String(error));
         });
       });
       actions.appendChild(button);
@@ -660,7 +1229,7 @@
     if (field) {
       field.focus();
       field.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.shiftKey) {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
           const primary = actions.querySelector(".contained-button");
           if (primary) primary.click();
@@ -680,9 +1249,19 @@
     return { wrap, input };
   }
 
+  function currentServer() {
+    return state.servers.find((s) => s.id === state.currentServerId) || null;
+  }
+
+  function currentChannel() {
+    const server = currentServer();
+    return (server && server.channels.find((c) => c.id === state.currentChannelId)) || null;
+  }
+
   /* ------------------------------------------------------------ dialogs  */
 
   function dialogCreateServer() {
+    if (!state.isAdmin) return;
     const field = textField("サーバー名", "例: プロジェクトA");
     openDialog({
       title: "サーバーを作成",
@@ -697,7 +1276,10 @@
           primary: true,
           onClick: async ({ close }) => {
             const name = field.input.value.trim();
-            if (!name) return setStatus("login-status", "サーバー名を入力してください。", "error");
+            if (!name) {
+              showSnackbar("サーバー名を入力してください。");
+              return;
+            }
             const serverId = crypto.randomUUID().replace(/-/g, "");
             const rawKey = window.WinetimeCrypto.randomBytes(32);
             const wrapped = await window.WinetimeCrypto.wrapServerKey(state.identity, state.identity.ecdh.pub, serverId, rawKey);
@@ -736,8 +1318,58 @@
     });
   }
 
+  function dialogDeleteChannel() {
+    const channel = currentChannel();
+    if (!channel || !state.isAdmin) return;
+    openDialog({
+      title: "チャンネルを削除",
+      build: (body) => {
+        body.appendChild(el("p", { text: `「#${channel.name}」と、その中のメッセージ・リアクションをすべて削除します。元に戻せません。` }));
+        body.appendChild(el("p", { text: "開いているメンバーの画面にもすぐに反映されます。" }));
+      },
+      actions: [
+        { label: "キャンセル" },
+        {
+          label: "削除",
+          primary: true,
+          danger: true,
+          onClick: async ({ close }) => {
+            const data = await api(`/api/servers/${state.currentServerId}/channels/${channel.id}`, { method: "DELETE" });
+            close();
+            await onChannelDeleted({ sid: state.currentServerId, cid: channel.id, name: data.deleted ? channel.name : channel.name });
+          },
+        },
+      ],
+    });
+  }
+
+  function dialogDeleteServer() {
+    const server = currentServer();
+    if (!server || !state.isAdmin) return;
+    openDialog({
+      title: "サーバーを削除",
+      build: (body) => {
+        body.appendChild(el("p", { text: `「${server.name}」と、その中のチャンネル・メッセージ・リアクション・メンバー・暗号鍵をすべて削除します。元に戻せません。` }));
+        body.appendChild(el("p", { text: "開いているメンバーの画面にもすぐに反映されます。" }));
+      },
+      actions: [
+        { label: "キャンセル" },
+        {
+          label: "削除",
+          primary: true,
+          danger: true,
+          onClick: async ({ close }) => {
+            await api(`/api/servers/${server.id}`, { method: "DELETE" });
+            close();
+            await onServerDeleted({ sid: server.id, name: server.name });
+          },
+        },
+      ],
+    });
+  }
+
   function dialogInvite() {
-    if (!state.currentServerId) return;
+    if (!state.currentServerId || !state.isAdmin) return;
     const field = textField("0F8 アカウントID", "例: sentaro");
     const status = el("p", { class: "status-line" });
     openDialog({
@@ -787,8 +1419,7 @@
     if (!state.currentServerId) return;
     const list = el("ul", { class: "dialog__list" });
     const status = el("p", { class: "status-line" });
-    const server = state.servers.find((s) => s.id === state.currentServerId);
-    const isOwner = server && server.ownerId === state.account.id;
+    const server = currentServer();
     openDialog({
       title: "メンバー",
       build: (body) => {
@@ -802,21 +1433,26 @@
         list.innerHTML = "";
         for (const member of data.members || []) {
           const row = el("li", { class: "dialog__row" }, [
-            el("div", { class: "avatar", style: `background:${colorFor(member.id)};width:28px;height:28px;flex:0 0 28px;font-size:12px`, text: initialOf(member.name) }),
+            el("div", { class: "avatar avatar--small", style: `background:${colorFor(member.id)}`, text: initialOf(member.name) }),
             el("div", { class: "dialog__row-main" }, [
               el("div", { class: "dialog__row-name", text: member.name }),
               el("div", { class: "dialog__row-sub", text: `${member.id} ・ ${member.hasKey ? "鍵共有済み" : "鍵待ち"}` }),
             ]),
           ]);
-          if (isOwner && member.id !== server.ownerId) {
+          if (state.isAdmin && server && member.id !== server.ownerId) {
             row.appendChild(
               el("button", {
-                class: "text-button text-button--danger",
+                class: "flat-button flat-button--danger",
                 type: "button",
                 text: "外す",
                 onclick: async () => {
-                  await api(`/api/servers/${state.currentServerId}/members/${member.id}`, { method: "DELETE" });
-                  row.remove();
+                  try {
+                    await api(`/api/servers/${state.currentServerId}/members/${member.id}`, { method: "DELETE" });
+                    row.remove();
+                  } catch (error) {
+                    status.textContent = error.message;
+                    status.dataset.kind = "error";
+                  }
                 },
               })
             );
@@ -832,13 +1468,14 @@
   }
 
   function dialogAllowed() {
+    if (!state.isAdmin) return;
     const list = el("ul", { class: "dialog__list" });
     const field = textField("追加する 0F8 アカウントID", "");
     const status = el("p", { class: "status-line" });
     openDialog({
       title: "許可ユーザー",
       build: (body) => {
-        body.appendChild(el("p", { text: "Winetime にログインできる 0F8 アカウントの一覧です。" }));
+        body.appendChild(el("p", { text: "Winetime にログインできる 0F8 アカウントの一覧です。管理者だけが追加・削除できます。" }));
         body.appendChild(list);
         body.appendChild(field.wrap);
         body.appendChild(status);
@@ -882,12 +1519,17 @@
         if (row.id !== state.account.id) {
           item.appendChild(
             el("button", {
-              class: "text-button text-button--danger",
+              class: "flat-button flat-button--danger",
               type: "button",
               text: "削除",
               onclick: async () => {
-                await api(`/api/admin/allowed/${row.id}`, { method: "DELETE" });
-                item.remove();
+                try {
+                  await api(`/api/admin/allowed/${row.id}`, { method: "DELETE" });
+                  item.remove();
+                } catch (error) {
+                  status.textContent = error.message;
+                  status.dataset.kind = "error";
+                }
               },
             })
           );
@@ -901,12 +1543,35 @@
   }
 
   function dialogAccount() {
+    const themeRow = el("div", { class: "theme-row" });
+    const options = [
+      { mode: "system", label: "端末" },
+      { mode: "light", label: "ライト" },
+      { mode: "dark", label: "ダーク" },
+    ];
+    for (const option of options) {
+      const button = el("button", {
+        type: "button",
+        class: `flat-button${state.theme === option.mode ? " is-active" : ""}`,
+        text: option.label,
+      });
+      button.addEventListener("click", () => {
+        applyTheme(option.mode);
+        for (const node of themeRow.querySelectorAll("button")) node.classList.remove("is-active");
+        button.classList.add("is-active");
+      });
+      themeRow.appendChild(button);
+    }
+
     openDialog({
       title: "アカウント",
       build: (body) => {
         body.appendChild(el("p", { text: `0F8 アカウント: ${state.account.name}` }));
         body.appendChild(el("p", null, ["ID: ", el("span", { class: "mono", text: state.account.id })]));
-        body.appendChild(el("p", { text: "暗号鍵は 0F8 アカウントに保存されています。別の端末でログインしても同じ鍵が復元されます。" }));
+        body.appendChild(el("p", { text: state.isAdmin ? "権限: 管理者（サーバー作成・削除、招待、許可ユーザーの管理ができます）" : "権限: 一般（メッセージ送信・チャンネル作成・リアクションができます）" }));
+        body.appendChild(el("div", { class: "dialog__label", text: "テーマ" }));
+        body.appendChild(themeRow);
+        body.appendChild(el("p", { class: "dialog__note", text: "暗号鍵は 0F8 アカウントに保存されています。別の端末でログインしても同じ鍵が復元されます。" }));
       },
       actions: [
         state.isAdmin ? { label: "許可ユーザー", onClick: () => dialogAllowed() } : null,
@@ -966,7 +1631,11 @@
         scrollToBottom();
       }
     } catch (error) {
-      setStatus("login-status", `送信できませんでした: ${error.message}`, "error");
+      if (error && error.status === 404) {
+        onChannelDeleted({ cid, sid, name: "" });
+        return;
+      }
+      showSnackbar(`送信できませんでした: ${error.message}`);
     } finally {
       state.busy = false;
       $("btn-send").disabled = false;
@@ -1010,17 +1679,16 @@
       throw error;
     }
     renderAccount();
+    applyRole();
     await ensureIdentity();
     await refreshServers();
     showView("app");
+    applyRole();
     const first = state.servers[0];
     if (first) {
       await selectServer(first.id);
     } else {
-      renderChannels();
-      $("message-inner").innerHTML = "";
-      $("message-inner").appendChild(el("div", { class: "messages__empty", text: "サーバーがありません。「サーバーを作成」から始めてください。" }));
-      setConnectionState("サーバー未作成");
+      showNoServers();
     }
   }
 
@@ -1036,11 +1704,26 @@
       sessionStorage.removeItem(KEY_SESSION);
       location.reload();
     });
+    $("btn-theme").addEventListener("click", cycleTheme);
     $("btn-create-server").addEventListener("click", dialogCreateServer);
     $("btn-create-channel").addEventListener("click", dialogCreateChannel);
     $("btn-invite").addEventListener("click", dialogInvite);
     $("btn-members").addEventListener("click", dialogMembers);
     $("btn-account").addEventListener("click", dialogAccount);
+    $("btn-more").addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!state.isAdmin) return;
+      const menu = $("app-menu");
+      if (!menu.hidden) {
+        closeMenu();
+        return;
+      }
+      openMenu($("btn-more"), [
+        { label: "チャンネルを削除", onClick: dialogDeleteChannel },
+        { label: "サーバーを削除", danger: true, onClick: dialogDeleteServer },
+        { label: "許可ユーザー", onClick: dialogAllowed },
+      ]);
+    });
     $("btn-key-retry").addEventListener("click", async () => {
       state.serverKey = null;
       await selectChannel(state.currentChannelId);
@@ -1057,11 +1740,39 @@
         sendMessage();
       }
     });
+    $("emoji-custom-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const input = $("emoji-custom-input");
+      const value = input.value.trim();
+      const target = state.pickerTarget;
+      if (!value) {
+        showSnackbar("絵文字を入力してください。");
+        return;
+      }
+      if ([...value].length > 4 || value.length > 8) {
+        showSnackbar("絵文字は1文字で入力してください。");
+        return;
+      }
+      input.value = "";
+      if (!target) return;
+      closePicker();
+      toggleReaction(target.view, value, target.node);
+    });
     $("dialog-scrim").addEventListener("click", (event) => {
       if (event.target === $("dialog-scrim")) closeDialog();
     });
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      const menu = $("app-menu");
+      if (!menu.hidden && !menu.contains(target) && !(target.closest && target.closest("#btn-more"))) closeMenu();
+      const picker = $("emoji-picker");
+      if (!picker.hidden && !picker.contains(target) && !(target.closest && target.closest(".reaction-trigger"))) closePicker();
+    });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !$("dialog-scrim").hidden) closeDialog();
+      if (event.key !== "Escape") return;
+      if (!$("dialog-scrim").hidden) closeDialog();
+      else if (!$("app-menu").hidden) closeMenu();
+      else if (!$("emoji-picker").hidden) closePicker();
     });
     window.addEventListener("error", (event) => {
       console.error("[winetime] uncaught", event.message);
@@ -1070,6 +1781,8 @@
   }
 
   async function start() {
+    applyTheme(readTheme());
+    watchSystemTheme();
     bindEvents();
     if (!window.OF8Account) {
       fatal("0F8 の client-service.js を読み込めませんでした。時間をおいて再読み込みしてください。");

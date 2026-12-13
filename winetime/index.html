@@ -5,8 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Winetime — 招待制・端末間暗号化チャット</title>
 <meta name="description" content="Winetime は 0F8 アカウントでログインする招待制のテキストチャットです。メッセージは端末で暗号化・署名され、サーバーには暗号文だけが保存されます。">
-<meta name="theme-color" content="#1565c0">
+<meta name="theme-color" content="#1976D2">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <link rel="stylesheet" href="styles.css">
+<script>
+  /* Apply the saved theme before the first paint (light / dark / system). */
+  (function () {
+    try {
+      var mode = localStorage.getItem("winetime.theme.v1") || "system";
+      var dark = mode === "dark" || (mode === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme-mode", mode);
+    } catch (e) {
+      document.documentElement.setAttribute("data-theme", "light");
+    }
+  })();
+</script>
 </head>
 <body>
 
@@ -36,7 +50,7 @@
     <p class="card__lead">管理者にこの ID の追加を依頼してください。</p>
     <div class="card__actions">
       <button class="contained-button" id="btn-denied-retry" type="button">再確認</button>
-      <button class="outlined-button" id="btn-denied-logout" type="button">ログアウト</button>
+      <button class="flat-button" id="btn-denied-logout" type="button">ログアウト</button>
     </div>
     <p class="status-line" id="denied-status"></p>
   </div>
@@ -51,6 +65,9 @@
     <span class="appbar__divider" aria-hidden="true"></span>
     <span class="appbar__server" id="appbar-server"></span>
     <span class="appbar__spacer"></span>
+    <button class="icon-button" id="btn-theme" type="button" aria-label="テーマを切り替える" title="テーマ: 端末の設定">
+      <svg viewBox="0 0 24 24" aria-hidden="true" id="theme-icon"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18V4c4.42 0 8 3.58 8 8s-3.58 8-8 8z"/></svg>
+    </button>
     <button class="icon-button" id="btn-account" type="button" aria-label="アカウント">
       <span class="appbar__avatar" id="account-initial">?</span>
     </button>
@@ -59,15 +76,21 @@
   <div class="app-body">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar__section">
-        <div class="sidebar__label">サーバー</div>
+        <div class="sidebar__head">
+          <span class="sidebar__label">サーバー</span>
+        </div>
         <ul class="nav-list" id="server-list"></ul>
-        <button class="nav-action" id="btn-create-server" type="button">＋ サーバーを作成</button>
+        <button class="contained-button contained-button--block" id="btn-create-server" type="button">サーバーを作成</button>
       </div>
       <div class="sidebar__divider"></div>
       <div class="sidebar__section">
-        <div class="sidebar__label">チャンネル</div>
+        <div class="sidebar__head">
+          <span class="sidebar__label">チャンネル</span>
+          <button class="fab-mini" id="btn-create-channel" type="button" aria-label="チャンネルを作成" title="チャンネルを作成">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>
+          </button>
+        </div>
         <ul class="nav-list" id="channel-list"></ul>
-        <button class="nav-action" id="btn-create-channel" type="button">＋ チャンネルを作成</button>
       </div>
       <div class="sidebar__spacer"></div>
       <div class="sidebar__footer" id="sidebar-footer">未接続</div>
@@ -81,14 +104,21 @@
           <span class="content__meta" id="channel-meta"></span>
         </div>
         <div class="content__tools">
-          <button class="text-button" id="btn-members" type="button">メンバー</button>
-          <button class="text-button" id="btn-invite" type="button">招待</button>
+          <button class="icon-button icon-button--plain" id="btn-members" type="button" aria-label="メンバー" title="メンバー">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+          </button>
+          <button class="icon-button icon-button--plain" id="btn-invite" type="button" aria-label="メンバーを招待" title="メンバーを招待" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+          </button>
+          <button class="icon-button icon-button--plain" id="btn-more" type="button" aria-label="その他の操作" title="その他の操作" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
+          </button>
         </div>
       </div>
 
       <div class="banner" id="key-banner" hidden>
         <span class="banner__text" id="key-banner-text">暗号鍵の共有を待っています。</span>
-        <button class="text-button" id="btn-key-retry" type="button">再試行</button>
+        <button class="flat-button" id="btn-key-retry" type="button">再試行</button>
       </div>
 
       <div class="messages" id="message-list">
@@ -114,6 +144,19 @@
     <div class="dialog__actions" id="dialog-actions"></div>
   </div>
 </div>
+
+<div class="picker" id="emoji-picker" hidden>
+  <div class="picker__title">リアクション</div>
+  <div class="picker__grid" id="emoji-grid"></div>
+  <form class="picker__custom" id="emoji-custom-form">
+    <input class="picker__input" id="emoji-custom-input" type="text" maxlength="8" placeholder="絵文字を入力" aria-label="絵文字を入力" autocomplete="off">
+    <button class="flat-button" type="submit">追加</button>
+  </form>
+</div>
+
+<div class="menu" id="app-menu" role="menu" hidden></div>
+
+<div class="snackbar" id="snackbar" hidden></div>
 
 <script src="https://search3958.github.io/frameworks/client-service.js"></script>
 <script src="crypto.js"></script>
