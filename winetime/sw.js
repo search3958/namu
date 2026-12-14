@@ -14,7 +14,7 @@
  */
 
 const DB_NAME = "winetime-sw";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = "servers";
 const TEXT_LIMIT = 100;
 const AAD_PREFIX = "wt1";
