@@ -1,0 +1,236 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>File Hash Generator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:32px;font-family:Arial,sans-serif;background:#f5f5f5;color:#222}
+.main-container{max-width:760px;margin:auto}
+h1{font-size:26px}
+.upload-area{border:2px dashed #aaa;border-radius:14px;padding:48px 20px;text-align:center;background:white;cursor:pointer;transition:.2s}
+.upload-area.dragover{border-color:#1677ff;background:#eef5ff}
+.upload-area input{display:none}
+.file-info{margin-top:20px;font-size:14px;color:#555}
+.hash-list{margin-top:24px;display:grid;gap:14px}
+.hash-item{background:white;border-radius:10px;padding:16px}
+.hash-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.hash-name{font-weight:bold}
+.hash-value{font-family:monospace;font-size:13px;overflow-wrap:anywhere;line-height:1.6}
+button{border:0;background:#222;color:white;padding:8px 14px;border-radius:7px;cursor:pointer}
+button:disabled{opacity:.4;cursor:not-allowed}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+.status{font-size:13px;color:#666;margin-top:12px}
+@media(max-width:500px){body{padding:16px}.upload-area{padding:35px 12px}}
+</style>
+</head>
+<body>
+<main class="main-container">
+<h1>File Hash Generator</h1>
+<p>ファイルからハッシュ値を生成します。</p>
+
+<div class="upload-area" id="uploadArea">
+<input type="file" id="fileInput">
+<strong>ファイルを選択またはドラッグ＆ドロップ</strong>
+<p>ファイルは外部に送信されません。</p>
+</div>
+
+<div class="file-info" id="fileInfo">ファイルが選択されていません。</div>
+<div class="hash-list" id="hashList"></div>
+
+<div class="actions">
+<button id="copyAllButton" disabled>すべてコピー</button>
+<button id="clearButton" disabled>クリア</button>
+</div>
+<div class="status" id="status" role="status" aria-live="polite"></div>
+</main>
+
+<script>
+(() => {
+"use strict";
+
+const elements = {
+ area: document.getElementById("uploadArea"),
+ input: document.getElementById("fileInput"),
+ info: document.getElementById("fileInfo"),
+ list: document.getElementById("hashList"),
+ copy: document.getElementById("copyAllButton"),
+ clear: document.getElementById("clearButton"),
+ status: document.getElementById("status")
+};
+
+for (const [name, element] of Object.entries(elements)) {
+ if (!element) {
+  console.error(`[HashGenerator] Element not found: ${name}`);
+  return;
+ }
+}
+
+const algorithms = [
+ "SHA-256",
+ "SHA-384",
+ "SHA-512"
+];
+
+let currentResults = [];
+let processing = false;
+
+const formatSize = bytes => {
+ if (bytes < 1024) return `${bytes} B`;
+ if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(2)} KB`;
+ return `${(bytes / 1024 ** 2).toFixed(2)} MB`;
+};
+
+const bytesToHex = buffer =>
+ Array.from(new Uint8Array(buffer))
+  .map(byte => byte.toString(16).padStart(2, "0"))
+  .join("");
+
+function setStatus(message) {
+ elements.status.textContent = message;
+ console.log(`[HashGenerator] ${message}`);
+}
+
+function renderResults() {
+ elements.list.replaceChildren();
+
+ for (const result of currentResults) {
+  const item = document.createElement("div");
+  item.className = "hash-item";
+
+  const header = document.createElement("div");
+  header.className = "hash-header";
+
+  const name = document.createElement("span");
+  name.className = "hash-name";
+  name.textContent = result.algorithm;
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "コピー";
+  button.addEventListener("click", async () => {
+   try {
+    await navigator.clipboard.writeText(result.value);
+    setStatus(`${result.algorithm} をコピーしました。`);
+   } catch (error) {
+    console.error(error);
+    setStatus("コピーに失敗しました。");
+   }
+  });
+
+  const value = document.createElement("div");
+  value.className = "hash-value";
+  value.textContent = result.value;
+
+  header.append(name, button);
+  item.append(header, value);
+  elements.list.append(item);
+ }
+
+ elements.copy.disabled = currentResults.length === 0;
+ elements.clear.disabled = currentResults.length === 0;
+}
+
+async function calculateHash(file) {
+ if (processing) {
+  setStatus("現在処理中です。");
+  return;
+ }
+
+ if (!(file instanceof File)) {
+  setStatus("有効なファイルを選択してください。");
+  return;
+ }
+
+ if (!crypto.subtle) {
+  setStatus("Web Crypto APIが利用できません。HTTPSまたはlocalhostで実行してください。");
+  return;
+ }
+
+ processing = true;
+ currentResults = [];
+ renderResults();
+
+ elements.info.textContent =
+  `${file.name} (${formatSize(file.size)})`;
+
+ setStatus("ハッシュを計算しています...");
+
+ try {
+  const buffer = await file.arrayBuffer();
+  const results = await Promise.all(
+   algorithms.map(async algorithm => {
+    const digest = await crypto.subtle.digest(algorithm, buffer);
+    return {
+     algorithm,
+     value: bytesToHex(digest)
+    };
+   })
+  );
+
+  currentResults = results;
+  renderResults();
+  setStatus("ハッシュ生成が完了しました。");
+ } catch (error) {
+  console.error("[HashGenerator] Hash calculation failed:", error);
+  setStatus("ハッシュ生成に失敗しました。");
+ } finally {
+  processing = false;
+ }
+}
+
+elements.area.addEventListener("click", () => {
+ elements.input.click();
+});
+
+elements.input.addEventListener("change", event => {
+ const file = event.target.files?.[0];
+ if (file) calculateHash(file);
+});
+
+elements.area.addEventListener("dragover", event => {
+ event.preventDefault();
+ elements.area.classList.add("dragover");
+});
+
+elements.area.addEventListener("dragleave", () => {
+ elements.area.classList.remove("dragover");
+});
+
+elements.area.addEventListener("drop", event => {
+ event.preventDefault();
+ elements.area.classList.remove("dragover");
+
+ const file = event.dataTransfer?.files?.[0];
+ if (file) calculateHash(file);
+});
+
+elements.copy.addEventListener("click", async () => {
+ try {
+  const text = currentResults
+   .map(result => `${result.algorithm}: ${result.value}`)
+   .join("\n");
+
+  await navigator.clipboard.writeText(text);
+  setStatus("すべてのハッシュ値をコピーしました。");
+ } catch (error) {
+  console.error(error);
+  setStatus("コピーに失敗しました。");
+ }
+});
+
+elements.clear.addEventListener("click", () => {
+ currentResults = [];
+ elements.input.value = "";
+ elements.info.textContent = "ファイルが選択されていません。";
+ renderResults();
+ setStatus("クリアしました。");
+});
+
+console.log("[HashGenerator] Initialized successfully.");
+})();
+</script>
+</body>
+</html>
