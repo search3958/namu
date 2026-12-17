@@ -26,7 +26,7 @@
           <text size="13">@string/input.help</text>
         </column>
         <row spacing="8">
-          <button id="openFile" variant="tonal" size="s" icon="upload">@string/input.open</button>
+          <button id="openFile" variant="tonal" size="s" icon="upload" on-click="openFile">@string/input.open</button>
           <button id="clearInput" variant="text" size="s" icon="delete" on-click="clearInput">@string/input.clear</button>
         </row>
         <textarea id="cssInput" bind="cssInput" rows="10" placeholder="@string/input.placeholder" on-change="inputChanged"/>

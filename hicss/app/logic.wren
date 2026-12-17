@@ -881,6 +881,11 @@ class App {
     if (_fileName != "") setStatusArg("toast.fileLoaded", _fileName)
   }
 
+  /// The file picker belongs to the host page (mosaicboard has no file API);
+  /// this handler exists so pressing the button is a normal, handled click and
+  /// the host's own listener opens the picker.
+  openFile() {}
+
   clearInput() {
     _fileName = ""
     UI.set("cssInput", "")
