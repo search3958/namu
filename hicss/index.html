@@ -1240,6 +1240,23 @@ RedCheck.init().catch(error => console.error("[RedCheck] Initialization failed."
         });
       }
 
+      // The site's language choice (localStorage.selectedLang, set by the
+      // header's Language page) is handed to the app, so header and app agree.
+      // ?lang= in the URL wins and is left alone.
+      function applySiteLanguage() {
+        if (new URLSearchParams(location.search).get('lang')) return;
+        var saved = null;
+        try { saved = localStorage.getItem('selectedLang'); } catch (error) { return; }
+        if (!saved) return;
+        var attempts = 0;
+        (function send() {
+          if (sendText('localeSignal', saved)) return;
+          attempts += 1;
+          if (attempts < 100) setTimeout(send, 100);
+        })();
+      }
+      applySiteLanguage();
+
       // Code fields: no spellcheck squiggles under selectors and values.
       function silenceSpelling() {
         var fields = document.querySelectorAll('#app-root textarea, #app-root input[type="text"]');

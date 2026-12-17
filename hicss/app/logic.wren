@@ -708,6 +708,7 @@ class App {
     setMetaText()
     refreshStatus()
     UI.hide("fileSignal")
+    UI.hide("localeSignal")
   }
 
   // --- startup ---------------------------------------------------------------
@@ -885,6 +886,19 @@ class App {
   /// this handler exists so pressing the button is a normal, handled click and
   /// the host's own listener opens the picker.
   openFile() {}
+
+  /// The site-wide language choice (`selectedLang` in localStorage) arrives
+  /// from the host page, so the header and the app start in the same language.
+  /// An explicit ?lang= in the URL always wins.
+  localeSignalChanged() {
+    if (queryLocale() != "") return
+    var locale = canonical(UI.get("localeSignal"))
+    if (locale == "") return
+    I18n.setLocale(locale)
+    Storage.set("locale", locale)
+    UI.set("language", locale)
+    refreshTexts()
+  }
 
   clearInput() {
     _fileName = ""
