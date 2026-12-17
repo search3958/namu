@@ -55,9 +55,97 @@
   <style>
     /* The 52px site header is fixed at the top; the mosaicboard window owns the
        rest of the viewport. No page scroll: the app scrolls inside itself. */
-    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #EDF1EF; }
+    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #FFFFFF; }
     html { color-scheme: light; }
     #app-root { position: fixed; top: 52px; right: 0; bottom: 0; left: 0; }
+
+    /* ------------------------------------------------------------------
+       NaeCSS layout, page-side. The .ui file keeps the structure and the
+       components; these rules restore the original proportions: a 1120px
+       column, CSS input 1.55fr / settings 0.85fr, a full-width result panel,
+       and the language hint as the original rounded strip.
+       ------------------------------------------------------------------ */
+    #app-root .mb-window-content { padding: 28px 20px 40px; }
+    #app-root .mb-window-content > .mb-column { max-width: 1120px; }
+
+    #app-root [data-mb-id="page"] { gap: 0; }
+
+    /* Hero */
+    #app-root [data-mb-id="hero"] { line-height: 1.25; letter-spacing: -0.6px; font-weight: 400; }
+    #app-root [data-mb-id="note"] { margin-top: 28px; align-items: flex-start; gap: 8px; }
+    #app-root [data-mb-id="note"] .mb-symbol-standalone { color: var(--mb-on-surface-variant); margin-top: 1px; }
+    #app-root [data-mb-id="note"] .mb-symbol-standalone { flex: 0 0 auto; }
+    #app-root [data-mb-id="noteText"] { font-size: 12px; line-height: 1.5;
+      color: var(--mb-on-surface-variant); flex: 1 1 0; min-width: 0; }
+
+    /* Language hint: the original rounded strip with its own switch button */
+    #app-root [data-mb-id="langHint"] { margin-top: 14px; padding: 6px 8px 6px 16px; border-radius: 999px;
+      background: var(--mb-primary); align-items: center; gap: 10px; flex-wrap: nowrap; }
+    #app-root [data-mb-id="langHint"] .mb-symbol-standalone { color: var(--mb-on-primary); }
+    #app-root [data-mb-id="langHintText"] { color: var(--mb-on-primary); font-size: 13px; line-height: 1.4;
+      flex: 1 1 0; min-width: 0; }
+    #app-root [data-mb-id="langHint"] .mb-button-tonal { background: #FFFFFF; color: var(--mb-primary); flex: 0 0 auto; }
+
+    /* Workspace: CSS input (1.55fr) beside settings (0.85fr), top aligned */
+    #app-root [data-mb-id="workspace"] { margin-top: 28px; align-items: flex-start; flex-wrap: nowrap; gap: 24px; }
+    #app-root [data-mb-id="editorCol"] { flex: 1.55 1 0; min-width: 0; gap: 10px; }
+    #app-root [data-mb-id="settingsCol"] { flex: 0.85 1 0; min-width: 0; gap: 10px; }
+
+    /* Section headings: titles on the left, actions on the right */
+    #app-root [data-mb-id="editorHead"], #app-root [data-mb-id="resultHead"] {
+      justify-content: space-between; align-items: flex-end; flex-wrap: nowrap; gap: 16px; }
+    #app-root [data-mb-id="editorTitles"], #app-root [data-mb-id="resultTitles"] { min-width: 0; gap: 2px; }
+    #app-root [data-mb-id="editorActions"], #app-root [data-mb-id="resultActions"] {
+      flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+    #app-root [data-mb-id="inputTitle"], #app-root [data-mb-id="settingsTitle"], #app-root [data-mb-id="resultTitle"] { line-height: 1.28; }
+    #app-root [data-mb-id="inputHelp"], #app-root [data-mb-id="settingsHelp"], #app-root [data-mb-id="indentHelp"],
+    #app-root [data-mb-id="dupHelp"], #app-root [data-mb-id="fileStatus"], #app-root [data-mb-id="resultMeta"] {
+      font-size: 12px; line-height: 1.5; color: var(--mb-on-surface-variant); }
+
+    /* Editor boxes: bordered, monospaced, like the old .hc-editor-shell */
+    #app-root [data-mb-id="cssInput"], #app-root [data-mb-id="cssOutput"] {
+      font-family: "Roboto Mono", "SFMono-Regular", Consolas, monospace;
+      font-size: 13px; line-height: 1.55;
+      background: #F8FAF9;
+      border: 1px solid var(--mb-outline-variant);
+      border-radius: 14px;
+      padding: 16px 18px;
+      box-shadow: none;
+    }
+    #app-root [data-mb-id="cssInput"]:hover, #app-root [data-mb-id="cssOutput"]:hover { background: #F8FAF9; }
+    #app-root [data-mb-id="cssInput"]:focus, #app-root [data-mb-id="cssOutput"]:focus {
+      background: #FFFFFF; border-color: var(--mb-primary); box-shadow: none; }
+
+    /* Settings */
+    #app-root [data-mb-id="dupRow"] { justify-content: space-between; align-items: center; flex-wrap: nowrap; gap: 16px; }
+    #app-root [data-mb-id="dupTexts"] { min-width: 0; gap: 2px; }
+    #app-root [data-mb-id="dupLabel"], #app-root [data-mb-id="indentLabel"] { font-size: 15px; }
+    #app-root [data-mb-id="settingsCol"] .mb-divider { margin: 10px 0 2px; }
+    #app-root [data-mb-id="status"] { font-size: 12px; line-height: 1.5; color: var(--mb-on-surface-variant); }
+
+    /* Result panel */
+    #app-root [data-mb-id="resultCol"] { margin-top: 32px; gap: 10px; }
+
+    /* Footer links (policies ・ 言語 ・ support) */
+    #app-root [data-mb-id="links"] { margin-top: 24px; justify-content: center; align-items: center; gap: 2px; flex-wrap: wrap; }
+    #app-root [data-mb-id="links"] .mb-text { color: var(--mb-on-surface-variant); }
+
+    /* --- Responsive: one column, nothing may overflow sideways --- */
+    @media (max-width: 900px) {
+      #app-root [data-mb-id="workspace"] { flex-wrap: wrap; }
+      #app-root [data-mb-id="editorCol"], #app-root [data-mb-id="settingsCol"] { flex: 1 1 100%; }
+    }
+    @media (max-width: 720px) {
+      #app-root .mb-window-content { padding: 18px 12px 32px; }
+      #app-root [data-mb-id="hero"] { font-size: 27px !important; }
+      #app-root [data-mb-id="editorHead"], #app-root [data-mb-id="resultHead"] { flex-wrap: wrap; align-items: flex-start; }
+      #app-root [data-mb-id="resultActions"] { justify-content: flex-start; }
+      #app-root [data-mb-id="langHint"] { border-radius: 18px; flex-wrap: wrap; row-gap: 6px; }
+      #app-root [data-mb-id="cssInput"], #app-root [data-mb-id="cssOutput"] { padding: 14px; }
+    }
+    @media (max-width: 420px) {
+      #app-root [data-mb-id="editorActions"] { width: 100%; justify-content: flex-start; }
+    }
 
     /* Drop target for CSS files (the browser file APIs live in this page, the
        processing itself runs in Wren). */
@@ -81,6 +169,30 @@
 
   <!-- Shared mosaicboard engine (v5) + this app's manifest. `top=52` keeps the
        window and every screen transition inside the area below the header. -->
+  <link rel="preload" as="fetch" href="/frameworks/mosaicboard/v5/wren/dist/mosaicboard-wren.wasm" crossorigin="anonymous">
+  <link rel="preload" as="style" href="/frameworks/mosaicboard/v5/web/style.css">
+  <link rel="preload" as="style" href="/frameworks/mosaicboard/v5/web/icons.css">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/web/app.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/logger.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/loader.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/wren-engine.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/errors.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/runtime.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/parser.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/validator.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/icons.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/platform.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/state.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/events.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/http.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/storage.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/core/i18n.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/renderer/web/web-renderer.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/renderer/web/theme.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/renderer/web/motion.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/renderer/web/caret.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/renderer/web/squircle.js">
+  <link rel="modulepreload" href="/frameworks/mosaicboard/v5/renderer/web/web-platform.js">
   <script type="module"
           src="/frameworks/mosaicboard/v5/web/app.js?app=./manifest.json&top=52"></script>
 
@@ -1180,6 +1292,35 @@ RedCheck.init().catch(error => console.error("[RedCheck] Initialization failed."
       var label = document.getElementById('dr-drop-label');
       if (label) label.textContent = labels[language] || labels.ja;
       window.__naecssLanguage = language;
+
+      // The app switches its own catalog (and remembers the choice). This keeps
+      // the page in step: <html lang>, the title / description and ?lang= in the
+      // address bar, so a shared link opens in the language on screen.
+      window.__naecssPreferredLanguage = function () {
+        var saved = null;
+        try { saved = localStorage.getItem('selectedLang'); } catch (error) {}
+        return mapLanguage(saved) || mapLanguage(navigator.language) || 'ja';
+      };
+      window.__naecssSetPageLanguage = function (value) {
+        var next = mapLanguage(value);
+        if (!next) return;
+        window.__naecssLanguage = next;
+        document.documentElement.lang = next;
+        var entry = META[next];
+        if (entry) {
+          document.title = entry.title;
+          var description = document.querySelector('meta[name="description"]');
+          if (description) description.setAttribute('content', entry.description);
+          var keywords = document.querySelector('meta[name="keywords"]');
+          if (keywords) keywords.setAttribute('content', entry.keywords);
+        }
+        if (label) label.textContent = labels[next] || labels.ja;
+        try {
+          var url = new URL(location.href);
+          url.searchParams.set('lang', next);
+          history.replaceState(null, '', url.toString());
+        } catch (error) {}
+      };
     })();
 
     // File input / drag & drop for CSS files. mosaicboard has no file picker of
@@ -1270,6 +1411,22 @@ RedCheck.init().catch(error => console.error("[RedCheck] Initialization failed."
       if (rootEl && window.MutationObserver) {
         new MutationObserver(silenceSpelling).observe(rootEl, { childList: true, subtree: true });
       }
+
+      // Language switches inside the app (the hint strip and the 6-language
+      // sheet) also update the page's own language metadata and the URL.
+      var ROW_LANGUAGES = {
+        langRowJa: 'ja', langRowEn: 'en', langRowKo: 'ko',
+        langRowKp: 'ko-KP', langRowZhCn: 'zh-CN', langRowZhTw: 'zh-TW'
+      };
+      document.addEventListener('click', function (event) {
+        var target = event.target.closest ? event.target.closest('[data-mb-id]') : null;
+        if (!target) return;
+        var id = target.getAttribute('data-mb-id');
+        var next = ROW_LANGUAGES[id];
+        if (!next && id === 'langHintSwitch') next = window.__naecssPreferredLanguage();
+        if (!next) return;
+        setTimeout(function () { window.__naecssSetPageLanguage(next); }, 0);
+      }, true);
 
       var depth = 0;
       document.addEventListener('dragenter', function (event) {

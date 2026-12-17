@@ -42,5 +42,13 @@
   "toast.fileLoaded": "%s 已載入。",
   "toast.readFailed": "無法讀取CSS文件。",
   "site.policies": "使用條款與隱私權政策",
-  "site.support": "支援"
+  "site.support": "支援",
+  "lang.title": "語言",
+  "lang.close": "關閉",
+  "lang.nameJa": "日語",
+  "lang.nameEn": "英語",
+  "lang.nameKo": "韓語",
+  "lang.nameKoKp": "朝鮮語",
+  "lang.nameZhCn": "簡體中文",
+  "lang.nameZhTw": "繁體中文"
 }

@@ -42,5 +42,13 @@
   "toast.fileLoaded": "%s を読み込みました。",
   "toast.readFailed": "CSSファイルを読み込めませんでした。",
   "site.policies": "利用規約と個人情報処理政策",
-  "site.support": "サポート"
+  "site.support": "サポート",
+  "lang.title": "言語",
+  "lang.close": "閉じる",
+  "lang.nameJa": "日本語",
+  "lang.nameEn": "英語",
+  "lang.nameKo": "韓国語",
+  "lang.nameKoKp": "朝鮮語",
+  "lang.nameZhCn": "中国語（簡体字）",
+  "lang.nameZhTw": "中国語（繁体字）"
 }

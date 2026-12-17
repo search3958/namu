@@ -42,5 +42,13 @@
   "toast.fileLoaded": "%s loaded.",
   "toast.readFailed": "Could not read CSS file.",
   "site.policies": "Terms and Privacy Policy",
-  "site.support": "Support"
+  "site.support": "Support",
+  "lang.title": "Language",
+  "lang.close": "Close",
+  "lang.nameJa": "Japanese",
+  "lang.nameEn": "English",
+  "lang.nameKo": "Korean",
+  "lang.nameKoKp": "Korean (North Korea)",
+  "lang.nameZhCn": "Simplified Chinese",
+  "lang.nameZhTw": "Traditional Chinese"
 }

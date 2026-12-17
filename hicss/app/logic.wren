@@ -702,6 +702,10 @@ class App {
     _removedCount = 0
     _statusKey = "status.inputEmpty"
     _statusArg = ""
+    _locale = "ja"
+    _preferred = ""
+    _hintTarget = ""
+    _preferred = canonical(I18n.locale)
     loadSettings()
     detectLocale()
     setFileText()
@@ -709,6 +713,7 @@ class App {
     refreshStatus()
     UI.hide("fileSignal")
     UI.hide("localeSignal")
+    UI.hide("langSheet")
   }
 
   // --- startup ---------------------------------------------------------------
@@ -746,11 +751,26 @@ class App {
   /// URL (?lang=) -> saved setting -> browser language -> Japanese.
   detectLocale() {
     var target = canonical(queryLocale())
-    if (target == "") target = canonical(Storage.get("locale"))
-    if (target == "") target = canonical(I18n.locale)
+    if (target == "") target = preferredLocale()
     if (target == "") target = "ja"
-    I18n.setLocale(target)
-    UI.set("language", target)
+    applyLocale(target)
+  }
+
+  /// The language this visitor would use without ?lang=: the saved choice
+  /// (the app's own, or the site-wide selectedLang passed in by the page),
+  /// then the browser's language.
+  preferredLocale() {
+    var target = canonical(Storage.get("locale"))
+    if (target == "") target = _preferred
+    return target
+  }
+
+  /// Switches the catalog and everything that is shown from it.
+  applyLocale(locale) {
+    _locale = locale
+    I18n.setLocale(locale)
+    refreshTexts()
+    refreshLanguageUi()
   }
 
   // --- text ------------------------------------------------------------------
@@ -836,14 +856,103 @@ class App {
 
   // --- events ----------------------------------------------------------------
 
-  languageChanged() {
-    var locale = canonical(UI.get("language"))
-    if (locale == "") return
-    I18n.setLocale(locale)
-    Storage.set("locale", locale)
-    UI.set("language", locale)
-    refreshTexts()
+  // --- language (the original page-per-language way) --------------------------
+
+  /// Name of a language written in that language, like the old pages showed it.
+  languageName(locale) {
+    if (locale == "en") return "English"
+    if (locale == "ko") return "한국어"
+    if (locale == "ko-KP") return "조선어"
+    if (locale == "zh-CN") return "简体中文"
+    if (locale == "zh-TW") return "繁體中文"
+    return "日本語"
   }
+
+  /// "日本語で使用できます" / "Available in English" ... written in the offered
+  /// language, so the hint speaks to the visitor, exactly like the old page.
+  languageInvite(locale) {
+    var name = languageName(locale)
+    if (locale == "en") return "Available in %(name)"
+    if (locale == "ko") return "%(name)로 사용할 수 있습니다"
+    if (locale == "ko-KP") return "%(name)로 사용할수 있습니다"
+    if (locale == "zh-CN") return "%(name)可用"
+    if (locale == "zh-TW") return "可使用%(name)"
+    return "%(name)で使用できます"
+  }
+
+  languageAction(locale) {
+    var name = languageName(locale)
+    if (locale == "en") return "Switch to %(name)"
+    if (locale == "ko") return "%(name)로 전환"
+    if (locale == "ko-KP") return "%(name)로 전환"
+    if (locale == "zh-CN") return "切换到%(name)"
+    if (locale == "zh-TW") return "切換至%(name)"
+    return "%(name)に切り替える"
+  }
+
+  /// Shows the hint only while the visitor's own language differs, and marks
+  /// the active row of the language sheet.
+  refreshLanguageUi() {
+    var preferred = preferredLocale()
+    if (preferred != "" && preferred != _locale) {
+      _hintTarget = preferred
+      UI.set("langHintText", languageInvite(preferred))
+      UI.set("langHintSwitch", languageAction(preferred))
+      UI.show("langHint")
+    } else {
+      _hintTarget = ""
+      UI.hide("langHint")
+    }
+    markLanguage(_locale)
+  }
+
+  /// The language sheet lists all six names in the active language; the active
+  /// one is ticked, like the language page the site has always had.
+  markLanguage(locale) {
+    var rows = [
+      ["langRowJa", "lang.nameJa", "ja"],
+      ["langRowEn", "lang.nameEn", "en"],
+      ["langRowKo", "lang.nameKo", "ko"],
+      ["langRowKp", "lang.nameKoKp", "ko-KP"],
+      ["langRowZhCn", "lang.nameZhCn", "zh-CN"],
+      ["langRowZhTw", "lang.nameZhTw", "zh-TW"]
+    ]
+    for (row in rows) {
+      var label = I18n.t(row[1])
+      if (row[2] == locale) label = "✓ " + label
+      UI.set(row[0], label)
+    }
+  }
+
+  chooseLocale(locale) {
+    var target = canonical(locale)
+    if (target == "") return
+    Storage.set("locale", target)
+    applyLocale(target)
+    UI.set("langOpen", false)
+  }
+
+  usePreferredLanguage() {
+    if (_hintTarget == "") return
+    chooseLocale(_hintTarget)
+  }
+
+  openLanguages() {
+    UI.set("langOpen", true)
+  }
+
+  closeLanguages() {
+    UI.set("langOpen", false)
+  }
+
+  langSheetChanged() {}
+
+  langJa() { chooseLocale("ja") }
+  langEn() { chooseLocale("en") }
+  langKo() { chooseLocale("ko") }
+  langKp() { chooseLocale("ko-KP") }
+  langZhCn() { chooseLocale("zh-CN") }
+  langZhTw() { chooseLocale("zh-TW") }
 
   indentChanged() {
     var indent = UI.get("indent")
@@ -894,10 +1003,8 @@ class App {
     if (queryLocale() != "") return
     var locale = canonical(UI.get("localeSignal"))
     if (locale == "") return
-    I18n.setLocale(locale)
     Storage.set("locale", locale)
-    UI.set("language", locale)
-    refreshTexts()
+    applyLocale(locale)
   }
 
   clearInput() {

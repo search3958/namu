@@ -1,84 +1,106 @@
-<window title="@string/app.title" transition="smooth">
-  <scroll>
-    <column padding="16" spacing="16">
-      <row spacing="10">
-        <icon name="lnguage" size="20"/>
-        <select id="language" bind="language" on-change="languageChanged">
-          <option value="ja">日本語</option>
-          <option value="en">English</option>
-          <option value="ko">한국어</option>
-          <option value="ko-KP">조선어</option>
-          <option value="zh-CN">简体中文</option>
-          <option value="zh-TW">繁體中文</option>
-        </select>
-      </row>
+<window transition="smooth">
+  <column id="page" spacing="0">
+    <!-- Hero: the original tool heading (the window has no title bar) -->
+    <text id="hero" size="36">@string/app.title</text>
 
-      <card>
-        <row spacing="10">
-          <icon name="lock" size="20"/>
-          <text size="13">@string/note.privacy</text>
+    <!-- Privacy note -->
+    <row id="note" spacing="8">
+      <icon name="lock" size="17"/>
+      <text id="noteText" size="12">@string/note.privacy</text>
+    </row>
+
+    <!-- Language hint, the original way: shown only while the visitor's own
+         language differs from the page's, offering that one language. -->
+    <row id="langHint" spacing="10">
+      <icon name="lnguage" size="20"/>
+      <text id="langHintText" size="13"></text>
+      <button id="langHintSwitch" variant="tonal" size="s" icon="continue" on-click="usePreferredLanguage"></button>
+    </row>
+
+    <!-- Workspace: CSS input (left) and settings (right) -->
+    <row id="workspace" spacing="24">
+      <column id="editorCol" spacing="8">
+        <row id="editorHead" spacing="12">
+          <column id="editorTitles" spacing="2">
+            <text id="inputTitle" size="22">@string/input.title</text>
+            <text id="inputHelp" size="12">@string/input.help</text>
+          </column>
+          <row id="editorActions" spacing="8">
+            <button id="openFile" variant="outlined" size="s" icon="upload" on-click="openFile">@string/input.open</button>
+            <button id="clearInput" variant="text" size="s" icon="delete" on-click="clearInput">@string/input.clear</button>
+          </row>
         </row>
-      </card>
+        <textarea id="cssInput" height="360" bind="cssInput" placeholder="@string/input.placeholder" on-change="inputChanged"/>
+      </column>
 
-      <card>
-        <column spacing="2">
-          <text size="20">@string/input.title</text>
-          <text size="13">@string/input.help</text>
+      <column id="settingsCol" spacing="8">
+        <column id="settingsTitles" spacing="2">
+          <text id="settingsTitle" size="22">@string/settings.title</text>
+          <text id="settingsHelp" size="12">@string/settings.help</text>
         </column>
-        <row spacing="8">
-          <button id="openFile" variant="tonal" size="s" icon="upload" on-click="openFile">@string/input.open</button>
-          <button id="clearInput" variant="text" size="s" icon="delete" on-click="clearInput">@string/input.clear</button>
-        </row>
-        <textarea id="cssInput" bind="cssInput" rows="10" placeholder="@string/input.placeholder" on-change="inputChanged"/>
-      </card>
-
-      <card>
-        <column spacing="2">
-          <text size="20">@string/settings.title</text>
-          <text size="13">@string/settings.help</text>
-        </column>
-        <text size="15">@string/settings.indent</text>
+        <text id="indentLabel" size="15">@string/settings.indent</text>
         <radio-group id="indent" bind="indent" on-change="indentChanged">
           <radio value="2" checked="true">@string/settings.indent2</radio>
           <radio value="4">@string/settings.indent4</radio>
         </radio-group>
-        <text size="12">@string/settings.indentHelp</text>
-        <row spacing="12">
-          <switch id="duplicates" bind="duplicateRemoval" on-change="duplicatesChanged"/>
-          <column spacing="2">
-            <text size="15">@string/settings.duplicates</text>
-            <text size="12">@string/settings.duplicatesHelp</text>
+        <text id="indentHelp" size="12">@string/settings.indentHelp</text>
+        <row id="dupRow" spacing="16">
+          <column id="dupTexts" spacing="2">
+            <text id="dupLabel" size="15">@string/settings.duplicates</text>
+            <text id="dupHelp" size="12">@string/settings.duplicatesHelp</text>
           </column>
+          <switch id="duplicates" bind="duplicateRemoval" on-change="duplicatesChanged"/>
         </row>
-        <button id="process" variant="filled" icon="play" on-click="process">@string/action.process</button>
-        <text id="status" bind="status" size="13">@string/status.inputEmpty</text>
-      </card>
+        <space height="6"/>
+        <divider/>
+        <text id="status" bind="status" size="12">@string/status.inputEmpty</text>
+      </column>
+    </row>
 
-      <card>
-        <column spacing="2">
-          <text size="20">@string/result.title</text>
-          <text id="fileStatus" bind="fileStatus" size="13">@string/file.none</text>
-          <text id="resultMeta" bind="resultMeta" size="13">@string/result.notProcessed</text>
+    <!-- Result: full width under both columns -->
+    <column id="resultCol" spacing="8">
+      <row id="resultHead" spacing="12">
+        <column id="resultTitles" spacing="2">
+          <text id="resultTitle" size="22">@string/result.title</text>
+          <text id="fileStatus" bind="fileStatus" size="12">@string/file.none</text>
+          <text id="resultMeta" bind="resultMeta" size="12">@string/result.notProcessed</text>
         </column>
-        <row spacing="8">
-          <button id="copyResult" variant="tonal" size="s" icon="copy" on-click="copyResult" disabled="true">@string/action.copy</button>
-          <button id="downloadResult" variant="tonal" size="s" icon="download" on-click="downloadResult" disabled="true">@string/action.download</button>
+        <row id="resultActions" spacing="8">
+          <button id="copyResult" variant="outlined" size="s" icon="copy" on-click="copyResult" disabled="true">@string/action.copy</button>
+          <button id="downloadResult" variant="outlined" size="s" icon="download" on-click="downloadResult" disabled="true">@string/action.download</button>
         </row>
-        <tabs id="mode" bind="mode" on-change="modeChanged">
-          <tab value="compress" icon="min">@string/meta.modeCompress</tab>
-          <tab value="format" icon="flex">@string/meta.modeFormat</tab>
-        </tabs>
-        <textarea id="cssOutput" bind="cssOutput" rows="12" placeholder="@string/result.placeholder"/>
-      </card>
-
-      <row spacing="6">
-        <button variant="text" size="s" on-click="openPolicies">@string/site.policies</button>
-        <button variant="text" size="s" on-click="openSupport">@string/site.support</button>
       </row>
-
-      <input id="fileSignal" bind="fileSignal" on-change="fileSignalChanged"/>
-      <input id="localeSignal" bind="localeSignal" on-change="localeSignalChanged"/>
-      <space height="24"/>
+      <tabs id="mode" bind="mode" on-change="modeChanged">
+        <tab value="compress" icon="min">@string/meta.modeCompress</tab>
+        <tab value="format" icon="flex">@string/meta.modeFormat</tab>
+      </tabs>
+      <textarea id="cssOutput" height="420" bind="cssOutput" placeholder="@string/result.placeholder"/>
     </column>
-  </scroll>
+
+    <!-- Footer links, as the site footer: policies ・ language ・ support -->
+    <row id="links" spacing="2">
+      <button variant="text" size="s" on-click="openPolicies">@string/site.policies</button>
+      <text id="linkDot1" size="12">・</text>
+      <button id="languageButton" variant="text" size="s" icon="lnguage" on-click="openLanguages">@string/lang.title</button>
+      <text id="linkDot2" size="12">・</text>
+      <button variant="text" size="s" on-click="openSupport">@string/site.support</button>
+    </row>
+
+    <input id="fileSignal" bind="fileSignal" on-change="fileSignalChanged"/>
+    <input id="localeSignal" bind="localeSignal" on-change="localeSignalChanged"/>
+    <space height="24"/>
+  </column>
+
+  <!-- All six languages, reachable from the 言語 link above -->
+  <bottom-sheet id="langSheet" title="@string/lang.title" bind="langOpen" on-change="langSheetChanged">
+    <list id="langList">
+      <list-item id="langRowJa" value="ja" icon="hiragana" on-click="langJa">@string/lang.nameJa</list-item>
+      <list-item id="langRowEn" value="en" icon="english" on-click="langEn">@string/lang.nameEn</list-item>
+      <list-item id="langRowKo" value="ko" icon="korean" on-click="langKo">@string/lang.nameKo</list-item>
+      <list-item id="langRowKp" value="ko-KP" icon="old_korean" on-click="langKp">@string/lang.nameKoKp</list-item>
+      <list-item id="langRowZhCn" value="zh-CN" icon="chinese" on-click="langZhCn">@string/lang.nameZhCn</list-item>
+      <list-item id="langRowZhTw" value="zh-TW" icon="chinese" on-click="langZhTw">@string/lang.nameZhTw</list-item>
+    </list>
+    <button id="closeLanguages" variant="text" on-click="closeLanguages">@string/lang.close</button>
+  </bottom-sheet>
 </window>

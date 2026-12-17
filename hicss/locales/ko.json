@@ -42,5 +42,13 @@
   "toast.fileLoaded": "%s 이(가) 로드되었습니다.",
   "toast.readFailed": "CSS 파일을 읽을 수 없습니다.",
   "site.policies": "이용약관 및 개인정보 처리방침",
-  "site.support": "지원"
+  "site.support": "지원",
+  "lang.title": "언어",
+  "lang.close": "닫기",
+  "lang.nameJa": "일본어",
+  "lang.nameEn": "영어",
+  "lang.nameKo": "한국어",
+  "lang.nameKoKp": "조선어",
+  "lang.nameZhCn": "중국어(간체)",
+  "lang.nameZhTw": "중국어(번체)"
 }
