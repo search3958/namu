@@ -77,15 +77,6 @@
       <textarea id="cssOutput" height="420" bind="cssOutput" placeholder="@string/result.placeholder"/>
     </column>
 
-    <!-- Footer links, as the site footer: policies ・ language ・ support -->
-    <row id="links" spacing="2">
-      <button variant="text" size="s" on-click="openPolicies">@string/site.policies</button>
-      <text id="linkDot1" size="12">・</text>
-      <button id="languageButton" variant="text" size="s" icon="lnguage" on-click="openLanguages">@string/lang.title</button>
-      <text id="linkDot2" size="12">・</text>
-      <button variant="text" size="s" on-click="openSupport">@string/site.support</button>
-    </row>
-
     <input id="fileSignal" bind="fileSignal" on-change="fileSignalChanged"/>
     <input id="localeSignal" bind="localeSignal" on-change="localeSignalChanged"/>
     <space height="24"/>
