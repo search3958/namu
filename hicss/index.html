@@ -75,7 +75,7 @@
   </style>
 </head>
 <body>
-  <div id="app-root"></div>
+  <div id="app-root" class="app-root"></div>
   <div id="dr-drop" aria-hidden="true"><span id="dr-drop-label">CSSファイルをここにドロップ</span></div>
   <input id="dr-file" type="file" accept=".css,text/css" hidden>
 
@@ -1264,17 +1264,9 @@ RedCheck.init().catch(error => console.error("[RedCheck] Initialization failed."
     })();
   </script>
 
+  <!-- AdSense loader only: the old display unit sat in the page flow and would
+       now be painted over the full-height app window. Auto ads stay available;
+       check.js injects this same script for its ad-block check. -->
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-6151036058675874" crossorigin="anonymous"></script>
-  <ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-6151036058675874" data-ad-slot="3695134123" data-ad-format="auto" data-full-width-responsive="true"></ins>
-  <script>
-    window.addEventListener('load', function () {
-      try {
-        (window.adsbygoogle = window.adsbygoogle || []).push({});
-        console.log('[NaeCSS] Ad initialized.');
-      } catch (error) {
-        console.error('[NaeCSS] Ad initialization failed.', error);
-      }
-    }, { once: true });
-  </script>
 </body>
 </html>
