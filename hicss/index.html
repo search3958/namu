@@ -1240,6 +1240,20 @@ RedCheck.init().catch(error => console.error("[RedCheck] Initialization failed."
         });
       }
 
+      // Code fields: no spellcheck squiggles under selectors and values.
+      function silenceSpelling() {
+        var fields = document.querySelectorAll('#app-root textarea, #app-root input[type="text"]');
+        for (var i = 0; i < fields.length; i += 1) {
+          if (fields[i].spellcheck) fields[i].spellcheck = false;
+          if (fields[i].getAttribute('autocorrect') !== 'off') fields[i].setAttribute('autocorrect', 'off');
+        }
+      }
+      silenceSpelling();
+      var rootEl = document.getElementById('app-root');
+      if (rootEl && window.MutationObserver) {
+        new MutationObserver(silenceSpelling).observe(rootEl, { childList: true, subtree: true });
+      }
+
       var depth = 0;
       document.addEventListener('dragenter', function (event) {
         event.preventDefault();
