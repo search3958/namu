@@ -1,0 +1,125 @@
+<window transition="smooth">
+  <column id="page" spacing="0">
+    <!-- Hero: the original tool heading (the window has no title bar) -->
+    <text id="hero" size="36">@string/app.title</text>
+
+    <!-- Privacy note -->
+    <row id="note" spacing="8">
+      <icon name="lock" size="17"/>
+      <text id="noteText" size="12">@string/note.privacy</text>
+    </row>
+
+    <!-- Language hint: shown only while the visitor's own language differs -->
+    <row id="langHint" spacing="10">
+      <icon name="lnguage" size="20"/>
+      <text id="langHintText" size="13"></text>
+      <button id="langHintSwitch" variant="tonal" size="s" icon="continue" on-click="usePreferredLanguage"></button>
+    </row>
+
+    <!-- Drop target. The page owns the file picker, the drag & drop and the
+         paste handling; this column only draws what the original drew. -->
+    <column id="dropzone" spacing="6">
+      <icon name="upload" size="30"/>
+      <text id="dropTitle" size="20">@string/drop.title</text>
+      <text id="dropSecondary" size="13">@string/drop.secondary</text>
+      <text id="dropFormats" size="12">@string/drop.formats</text>
+    </column>
+
+    <!-- Toolbar: file count, state, clear and convert -->
+    <row id="toolbar" spacing="16">
+      <column id="toolbarMeta" spacing="2">
+        <text id="fileCount" bind="fileCount" size="15">@string/toolbar.count</text>
+        <text id="toolbarStatus" bind="toolbarStatus" size="12">@string/toolbar.addHint</text>
+      </column>
+      <row id="toolbarActions" spacing="8">
+        <button id="clearFiles" variant="text" size="s" on-click="clearFiles">@string/action.clear</button>
+        <button id="convert" variant="filled" size="m" icon="refresh" on-click="convert">@string/action.convert</button>
+      </row>
+    </row>
+
+    <!-- Progress -->
+    <column id="progressBox" spacing="6">
+      <row id="progressLabels" spacing="10">
+        <text id="progressLabel" bind="progressLabel" size="12">@string/progress.waiting</text>
+        <text id="progressPercent" bind="progressPercent" size="12">0%</text>
+      </row>
+      <progress id="progressBar" bind="progress" max="1"/>
+    </column>
+
+    <!-- Settings / results, the two tabs of the original tool -->
+    <tabs id="panel" bind="panel" on-change="panelChanged">
+      <tab value="settings" icon="customize" panel="settingsPanel">@string/tab.settings</tab>
+      <tab value="results" icon="image" panel="resultsPanel">@string/tab.results</tab>
+    </tabs>
+
+    <column id="settingsPanel" spacing="18">
+      <column id="qualityBlock" spacing="6">
+        <row id="qualityHead" spacing="10">
+          <text id="qualityLabel" size="15">@string/settings.quality</text>
+          <text id="qualityValue" bind="qualityText" size="15">85</text>
+        </row>
+        <slider id="quality" bind="quality" value="85" min="1" max="100" step="1" on-change="qualityChanged"/>
+        <text id="qualityHelp" size="12">@string/settings.qualityHelp</text>
+      </column>
+
+      <row id="losslessRow" spacing="20">
+        <column id="losslessTexts" spacing="2">
+          <text id="losslessLabel" size="15">@string/settings.lossless</text>
+          <text id="losslessHelp" size="12">@string/settings.losslessHelp</text>
+        </column>
+        <switch id="lossless" bind="lossless" on-change="losslessChanged"/>
+      </row>
+
+      <row id="maxSizeRow" spacing="20">
+        <column id="maxSizeTexts" spacing="2">
+          <text id="maxSizeLabel" size="15">@string/settings.maxSize</text>
+          <text id="maxSizeHelp" size="12">@string/settings.maxSizeHelp</text>
+        </column>
+        <switch id="maxSize" bind="maxSize" on-change="maxSizeChanged"/>
+      </row>
+
+      <row id="maxSizeFieldRow" spacing="10">
+        <column id="maxSizeField" spacing="4">
+          <text id="maxSizeFieldLabel" size="12">@string/settings.maxSizeLabel</text>
+          <input id="maxSizeInput" bind="maxSizeValue" on-change="maxSizeValueChanged"/>
+        </column>
+        <text id="maxSizeUnit" size="13">px</text>
+      </row>
+    </column>
+
+    <column id="resultsPanel" spacing="12">
+      <row id="resultsHead" spacing="16">
+        <column id="resultsTitles" spacing="2">
+          <text id="resultsTitle" size="18">@string/tab.results</text>
+          <text id="resultsSummary" bind="resultsSummary" size="12"></text>
+        </column>
+        <button id="zipAll" variant="tonal" size="s" icon="download" on-click="saveZip" disabled="true">@string/action.saveZip</button>
+      </row>
+      <text id="resultsEmpty" bind="resultsEmpty" size="12">@string/results.empty</text>
+      <!-- The page draws one card per converted image here (previews and Blob
+           downloads live in the browser, the counts and states in Wren). -->
+      <column id="resultsHost" spacing="12"></column>
+    </column>
+
+    <!-- Host bridges (the page writes these; Wren reads them on change) -->
+    <input id="localeSignal" bind="localeSignal" on-change="localeSignalChanged"/>
+    <input id="siteSignal" bind="siteSignal" on-change="siteSignalChanged"/>
+    <input id="pageEvent" bind="pageEvent" on-change="pageEventChanged"/>
+    <input id="jobTicket" bind="jobTicket"/>
+    <input id="uiLabels" bind="uiLabels"/>
+    <space height="24"/>
+  </column>
+
+  <!-- All six languages, reachable from the 言語 link in the site footer -->
+  <bottom-sheet id="langSheet" title="@string/lang.title" bind="langOpen" on-change="langSheetChanged">
+    <list id="langList">
+      <list-item id="langRowJa" value="ja" icon="hiragana" on-click="langJa">@string/lang.nameJa</list-item>
+      <list-item id="langRowEn" value="en" icon="english" on-click="langEn">@string/lang.nameEn</list-item>
+      <list-item id="langRowKo" value="ko" icon="korean" on-click="langKo">@string/lang.nameKo</list-item>
+      <list-item id="langRowKp" value="ko-KP" icon="old_korean" on-click="langKp">@string/lang.nameKoKp</list-item>
+      <list-item id="langRowZhCn" value="zh-CN" icon="chinese" on-click="langZhCn">@string/lang.nameZhCn</list-item>
+      <list-item id="langRowZhTw" value="zh-TW" icon="chinese" on-click="langZhTw">@string/lang.nameZhTw</list-item>
+    </list>
+    <button id="closeLanguages" variant="text" on-click="closeLanguages">@string/lang.close</button>
+  </bottom-sheet>
+</window>
