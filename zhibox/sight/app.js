@@ -1,11 +1,18 @@
 import '@material/web/all.js';
 import {styles as typescaleStyles} from '@material/web/typography/md-typescale-styles.js';
+// Zhibox 系列だけの二重ログイン（SK Hub Systems と 0F8）
+import { zhiboxAuth } from '../auth.js';
 
 document.adoptedStyleSheets.push(typescaleStyles.styleSheet);
 
 // 集計API（zhisight Worker）の接続先
 var API = 'https://zhisight.takesen2278.workers.dev';
-var OF8 = window.OF8Account;
+// SK Hub Systems アカウントと 0F8 アカウントの二重ログイン（Zhibox 系列だけ）。
+// sk-hub.jp が落ちていても 0F8 で、0F8 が落ちていても SK Hub Systems で、それぞれ独立して使える。
+var AUTH = zhiboxAuth('zhisight');
+var AUTH_READY = AUTH.ready();
+var store = null;            // いまのログイン先の保存庫（SK Hub Systems は Firestore、0F8 は 0F8 のデータ）
+var authKind = '';           // いま使っているログイン先（'sk' | 'of8'）
 var NEW = '__new', EXT = '__ext';
 var apps = [], cur = null, stats = null, keyShown = false, view = 'overview';
 var info = null, busyN = 0, geo = null, lastCountries = [];
@@ -35,8 +42,6 @@ function fail(msg, e) {
 window.addEventListener('unhandledrejection', function (ev) { fail('予期しないエラー', ev.reason); });
 window.addEventListener('error', function (ev) { console.error(ev.error || ev.message); });
 
-if (!OF8) console.error('OF8Account が見つかりません（client-service.js の読み込みを確認）');
-
 // 操作中は全画面をブロックする。終わるまで重複操作させない
 async function busy(fn) {
   busyN++;
@@ -54,11 +59,11 @@ function okWrite() {
 }
 
 async function loadApps() {
-  var raw = await OF8.getItem('zs1_apps');
+  var raw = await store.getItem('zs1_apps');
   apps = raw ? JSON.parse(raw) : [];
 }
 async function saveApps() {
-  await OF8.setItem('zs1_apps', JSON.stringify(apps));
+  await store.setItem('zs1_apps', JSON.stringify(apps));
 }
 
 // API 呼び出し。通信失敗（CORS・ネットワーク）と API のエラーを区別する
@@ -81,13 +86,20 @@ async function api(path, key, method, body) {
 
 // ---- アカウント ----
 function showAccount() {
-  var a = info.account;
-  $('menuName').textContent = a.name || '0F8アカウント';
+  var a = (info && info.account) || {};
+  $('menuName').textContent = a.name || (authKind === 'sk' ? 'SK Hub Systems アカウント' : '0F8アカウント');
+  var img = $('avatar');
   if (a.icon) {
-    var img = $('avatar');
     img.src = 'data:' + a.iconMimeType + ';base64,' + a.icon;
     img.hidden = false;
     $('avatarIcon').hidden = true;
+  } else if (a.photoURL) {
+    img.src = a.photoURL;
+    img.hidden = false;
+    $('avatarIcon').hidden = true;
+  } else {
+    img.hidden = true;
+    $('avatarIcon').hidden = false;
   }
 }
 
@@ -107,7 +119,7 @@ document.addEventListener('click', function (e) {
 });
 $('logout').onclick = function () {
   busy(async function () {
-    await OF8.logout();
+    await AUTH.logout();
     location.reload();
   }).catch(function (e) { fail('ログアウトに失敗', e); });
 };
@@ -406,7 +418,7 @@ $('confirmNew').onclick = function () {
       await saveApps();
       $('newName').value = '';
       $('newOrigin').value = '';
-      toast('登録しました。アクセスキーは0F8アカウントに保存されています');
+      toast('登録しました。アクセスキーは' + (authKind === 'sk' ? 'SK Hub Systems アカウント' : '0F8アカウント') + 'に保存されています');
       select(d.app_id);
     } catch (e) {
       fail('登録に失敗', e);
@@ -441,7 +453,12 @@ $('confirmExt').onclick = function () {
 async function start() {
   try {
     await busy(async function () {
-      info = await OF8.accountInfo();
+      var s = await AUTH.session();
+      if (!s) throw new Error('ログインしていません');
+      authKind = s.kind;
+      store = await AUTH.store();
+      var prof = await AUTH.profile();
+      info = { account: prof.account || {}, permissions: (prof.raw && prof.raw.permissions) || null };
       $('login').hidden = true;
       $('app').hidden = false;
       showAccount();
@@ -453,19 +470,35 @@ async function start() {
   }
 }
 
-$('loginBtn').onclick = async function () {
+async function doLogin(kind) {
   try {
-    await busy(function () { return OF8.login(); });
+    await busy(function () { return AUTH.login(kind); });
     await start();
   } catch (e) {
+    if (e && e.code === 'sk/rp-cancelled') return;
+    if (e && e.code === 'sk/rp-blocked') {
+      fail('ログインに失敗', new Error('ログインのウィンドウを開けませんでした。ポップアップを許可してください。'));
+      return;
+    }
     fail('ログインに失敗', e);
   }
-};
+}
+
+$('loginBtn').onclick = function () { doLogin('of8'); };
+$('loginSkBtn').onclick = function () { doLogin('sk'); };
 
 initMap();
 (async function boot() {
   try {
-    if (await OF8.isLoggedIn()) await start();
+    var av = await AUTH_READY;
+    // 使えるログイン先のボタンだけ出す（片方が落ちていても、もう片方で入れる）
+    $('loginBtn').hidden = !av.of8;
+    $('loginSkBtn').hidden = !av.sk;
+    $('loginNote').textContent = !av.sk && av.of8
+      ? 'SK Hub Systems に接続できないため、0F8 でログインできます。'
+      : (!av.of8 && av.sk ? '0F8 に接続できないため、SK Hub Systems でログインしてください。'
+        : (!av.sk && !av.of8 ? 'ログインできません（SK Hub Systems・0F8 のどちらにも接続できませんでした）。' : ''));
+    if (await AUTH.session()) await start();
   } catch (e) {
     fail('ログイン状態の確認に失敗', e);
   }

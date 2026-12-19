@@ -24,7 +24,10 @@
 
 <div id="login">
   <img src="zhisight-logo.svg" alt="ZhiSight" class="logo" height="28">
+  <!-- SK Hub Systems と 0F8 は、それぞれ独立したログイン。どちらでも使える（Zhibox 系列だけ） -->
   <md-filled-button id="loginBtn">0F8アカウントでログイン</md-filled-button>
+  <md-outlined-button id="loginSkBtn">SK Hub Systems アカウントでログイン</md-outlined-button>
+  <p class="note" id="loginNote"></p>
 </div>
 
 <div id="app" hidden>
@@ -159,7 +162,7 @@
   <div slot="content" class="stack">
     <md-outlined-text-field id="newName" label="名前"></md-outlined-text-field>
     <md-outlined-text-field id="newOrigin" label="オリジン" placeholder="https://search3958.github.io"></md-outlined-text-field>
-    <span class="note">登録するとアクセスキーが発行され、0F8アカウントに保存されます。</span>
+    <span class="note">登録するとアクセスキーが発行され、ログイン中のアカウントに保存されます。</span>
   </div>
   <div slot="actions">
     <md-text-button onclick="this.closest('md-dialog').close()">キャンセル</md-text-button>
