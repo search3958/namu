@@ -191,7 +191,11 @@ export function zhiboxAuth(appId) {
     };
   }
 
-  // ---- 0F8 のログイン状態（client-service.js が保存した Cookie を読むだけ。通信はしない） ----
+  // ---- 0F8 のログイン状態 ----
+  // これまでは client-service.js が保存した 0F8 の Cookie を読むだけだった。
+  // Artichoke Account 統合後は、Artichoke ログインだけで 0F8 系の client-service.js が
+  // 有効になることがある（0F8 Cookie は無い）ため、Cookie が無いときは client-service.js に
+  // ログイン状態を尋ねる（通信は client-service.js 側が短時間キャッシュする）。
   async function of8Session() {
     if (!of8) return null;
     const c = of8.constants || {};
@@ -201,8 +205,15 @@ export function zhiboxAuth(appId) {
     const signature =
       readCookie(c.cookieSignature || "__Host-of8_access_signature") ||
       readCookie(c.legacyCookieSignature || "of8_access_signature");
-    if (!token || !signature) return null;
-    return { kind: "of8", token: token, signature: signature, account: null, raw: null };
+    if (token && signature) return { kind: "of8", token: token, signature: signature, account: null, raw: null };
+    try {
+      if (typeof of8.isLoggedIn === "function" && (await of8.isLoggedIn())) {
+        return { kind: "of8", token: "", signature: "", account: null, raw: null, artichoke: true };
+      }
+    } catch (e) {
+      warn("0F8 のログイン状態を確認できませんでした", e);
+    }
+    return null;
   }
 
   // 0F8 のアカウント情報（名前など）。API を呼ぶたびに問い合わせないよう、少しの間だけ覚えておく
