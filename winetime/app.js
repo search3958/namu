@@ -688,6 +688,46 @@
     }
   }
 
+  /**
+   * Artichoke Account device credentials kept by client-service.js v3 (no 0F8 cookies needed).
+   * The SDK reads the same localStorage entry the page's OF8Account uses.
+   */
+  async function readArtichokeCredentials() {
+    try {
+      const cfg = window.OF8Account && window.OF8Account.artichokeConfig;
+      if (!cfg || !cfg.sdkUrl || !cfg.apiBase) return null;
+      const mod = await import(cfg.sdkUrl);
+      if (!mod || typeof mod.ArtichokeClient !== "function") return null;
+      const art = new mod.ArtichokeClient({ baseUrl: cfg.apiBase, seriesId: cfg.seriesId });
+      const creds = art.loadCredentials();
+      if (
+        creds &&
+        typeof creds.id === "string" && creds.id &&
+        typeof creds.token_id === "string" && creds.token_id &&
+        typeof creds.decrypt_key === "string" && creds.decrypt_key &&
+        Number.isFinite(creds.expires_at) && creds.expires_at > Date.now()
+      ) {
+        return creds;
+      }
+    } catch (error) {
+      console.error("[winetime] Artichoke credentials unavailable", error);
+    }
+    return null;
+  }
+
+  async function postSession(payload) {
+    const res = await fetch(`${API_BASE}/api/session`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => null);
+    if (data && data.rotated) applyRotated(data.rotated);
+    if (!res.ok || !data || data.ok === false) return { error: new ApiError(data || {}, res.status), data: null };
+    return { error: null, data };
+  }
+
   async function ensureSession(force) {
     if (!force) {
       const cached = readSessionCache();
@@ -700,17 +740,34 @@
     }
     const token = cookieValue("__Host-of8_access_token") || cookieValue("of8_access_token");
     const signature = cookieValue("__Host-of8_access_signature") || cookieValue("of8_access_signature");
-    if (!token || !signature) throw new ApiError({ error: { code: "no_session", message: "0F8 にログインしてください。" } }, 401);
-
-    const res = await fetch(`${API_BASE}/api/session`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token, signature }),
-      cache: "no-store",
-    });
-    const data = await res.json().catch(() => null);
-    if (data && data.rotated) applyRotated(data.rotated);
-    if (!res.ok || !data || data.ok === false) throw new ApiError(data || {}, res.status);
+    let data = null;
+    let lastError = null;
+    if (token && signature) {
+      try {
+        const result = await postSession({ token, signature });
+        if (result.data) data = result.data;
+        else lastError = result.error;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!data) {
+      // client-service.js v3 can be signed in with Artichoke Account only (no 0F8 cookies).
+      const creds = await readArtichokeCredentials();
+      if (creds) {
+        try {
+          const result = await postSession({ provider: "artichoke", id: creds.id, token_id: creds.token_id, decrypt_key: creds.decrypt_key });
+          if (result.data) data = result.data;
+          else lastError = result.error;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+    if (!data) {
+      if (lastError) throw lastError;
+      throw new ApiError({ error: { code: "no_session", message: "0F8 にログインしてください。" } }, 401);
+    }
 
     state.session = data.session;
     state.account = data.account;
