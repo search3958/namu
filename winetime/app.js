@@ -27,6 +27,7 @@
   const SW_DB = "winetime-sw";
   const SW_STORE = "servers";
   const HISTORY_LIMIT = 60;
+  const UNREAD_MAX_OPERATIONS_PER_CHANNEL = HISTORY_LIMIT + 4;
   const UNREAD_POLL_MS = 20000;
   const UNREAD_MAX_CONCURRENCY = 3;
   const UNREAD_TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -46,6 +47,7 @@
     socketRoom: null,
     socketRetry: 0,
     socketTimer: null,
+    socketGeneration: 0,
     keyPollTimer: null,
     keyPollCount: 0,
     sharing: new Set(),
@@ -54,9 +56,11 @@
     unread: { counts: {}, markers: {} },
     unreadPollTimer: null,
     unreadPollBusy: false,
+    unreadPollPending: false,
     unreadWriteTimer: null,
     unreadWriteBusy: false,
     unreadWritePending: false,
+    channelSelectionToken: 0,
     busy: false,
     theme: "system",
     messageNodes: new Map(),
@@ -193,12 +197,221 @@
     };
   }
 
-  function readUnreadState() {
+  function unreadOperationPrefix() {
+    return `${unreadStorageKey()}.op.`;
+  }
+
+  function readUnreadOperations() {
+    const operations = [];
+    if (Array.isArray(state.unreadMemoryOperations)) operations.push(...state.unreadMemoryOperations);
     try {
-      return normalizeUnreadState(JSON.parse(localStorage.getItem(unreadStorageKey()) || "null"));
+      const prefix = unreadOperationPrefix();
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (!key || !key.startsWith(prefix)) continue;
+        try {
+          const operation = JSON.parse(localStorage.getItem(key) || "null");
+          if (operation && operation.v === 1 && operation.channel) operations.push(operation);
+        } catch {
+          /* Ignore a partially written or malformed operation. */
+        }
+      }
     } catch {
-      return normalizeUnreadState(null);
+      /* Storage may be unavailable. */
     }
+    return operations;
+  }
+
+  function pruneUnreadOperations(channel) {
+    try {
+      if (Array.isArray(state.unreadMemoryOperations) && state.unreadMemoryOperations.some((operation) => operation.channel === channel)) return;
+      const prefix = unreadOperationPrefix();
+      const stored = [];
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (!key || !key.startsWith(prefix)) continue;
+        try {
+          const operation = JSON.parse(localStorage.getItem(key) || "null");
+          if (operation && operation.v === 1 && operation.channel === channel) stored.push({ key, operation });
+        } catch {
+          /* Ignore malformed entries while pruning. */
+        }
+      }
+      if (stored.length <= UNREAD_MAX_OPERATIONS_PER_CHANNEL + 1) return;
+
+      const operations = stored.map((entry) => entry.operation);
+      const messages = new Map();
+      let baseline = null;
+      let readMarker = null;
+      let latest = null;
+      let maxSeq = 0;
+      for (const operation of operations) {
+        maxSeq = Math.max(maxSeq, Number(operation.seq) || 0);
+        if (operation.kind === "checkpoint") {
+          if (operation.baselineMarker && (!baseline || isAfterMessage(operation.baselineMarker, baseline))) baseline = messagePosition(operation.baselineMarker);
+          if (operation.readMarker && (!readMarker || isAfterMessage(operation.readMarker, readMarker))) readMarker = messagePosition(operation.readMarker);
+        } else {
+          if (operation.baseline && operation.marker && (!baseline || isAfterMessage(operation.marker, baseline))) baseline = messagePosition(operation.marker);
+          if (operation.kind === "read" && operation.marker && (!readMarker || isAfterMessage(operation.marker, readMarker))) readMarker = messagePosition(operation.marker);
+        }
+        if (operation.marker && (!latest || isAfterMessage(operation.marker, latest))) latest = messagePosition(operation.marker);
+        for (const row of operation.rows || []) {
+          if (!row || !row.id) continue;
+          const normalized = { id: String(row.id), ts: Number(row.ts) || 0, uid: row.uid };
+          messages.set(normalized.id, normalized);
+          if (!latest || isAfterMessage(normalized, latest)) latest = messagePosition(normalized);
+        }
+      }
+
+      const floor = readMarker && baseline
+        ? (isAfterMessage(readMarker, baseline) ? readMarker : baseline)
+        : (readMarker || baseline || { ts: 0, id: "" });
+      const unreadRows = [...messages.values()].filter((row) => isAfterMessage(row, floor) && row.uid !== (state.account && state.account.id));
+      const hasLegacySeed = operations.some((operation) => Object.prototype.hasOwnProperty.call(operation, "legacyCount"));
+      const legacyStillUnread = !readMarker || Boolean(baseline && isAfterMessage(baseline, readMarker));
+      let carriedCount = operations.reduce((maximum, operation) => {
+        if (!Object.prototype.hasOwnProperty.call(operation, "legacyCount")) return maximum;
+        return Math.max(maximum, Math.max(0, Number(operation.legacyCount) || 0));
+      }, 0);
+      if (!hasLegacySeed && legacyStillUnread) {
+        try {
+          const legacy = normalizeUnreadState(JSON.parse(localStorage.getItem(unreadStorageKey()) || "null"));
+          carriedCount = Math.max(0, Number(legacy.counts[channel]) || 0);
+        } catch {
+          /* Keep the captured operation state when the legacy snapshot is unavailable. */
+        }
+      }
+      if (!legacyStillUnread) carriedCount = 0;
+      const id = `${UNREAD_TAB_ID}-checkpoint-${(state.unreadOperationCounter = (state.unreadOperationCounter || 0) + 1).toString(36)}`;
+      const checkpoint = {
+        v: 1,
+        id,
+        tab: UNREAD_TAB_ID,
+        seq: maxSeq + 1,
+        channel,
+        kind: "checkpoint",
+        rows: unreadRows,
+        marker: latest || floor,
+        baseline: Boolean(baseline),
+        baselineMarker: baseline,
+        readMarker,
+        legacyCount: carriedCount,
+      };
+      // Publish the self-contained checkpoint before deleting only the exact keys
+      // captured above. Concurrent tabs' later operations use distinct keys and survive.
+      localStorage.setItem(`${prefix}${id}`, JSON.stringify(checkpoint));
+      for (const entry of stored) localStorage.removeItem(entry.key);
+    } catch {
+      /* Storage may be unavailable; keep the original operations rather than dropping unread rows. */
+    }
+  }
+
+  function operationIsAfter(a, b) {
+    const as = Number(a && a.seq) || 0;
+    const bs = Number(b && b.seq) || 0;
+    if (as !== bs) return as > bs;
+    const at = String((a && a.tab) || "");
+    const bt = String((b && b.tab) || "");
+    if (at !== bt) return at > bt;
+    return String((a && a.id) || "") > String((b && b.id) || "");
+  }
+
+  function unreadOperationOrder(operations) {
+    return [...operations].sort((a, b) => (operationIsAfter(a, b) ? 1 : operationIsAfter(b, a) ? -1 : 0));
+  }
+
+  function deriveUnreadState(operations) {
+    const result = { counts: {}, markers: {}, revisions: {} };
+    const byChannel = new Map();
+    for (const operation of unreadOperationOrder(operations || [])) {
+      if (!byChannel.has(operation.channel)) byChannel.set(operation.channel, []);
+      byChannel.get(operation.channel).push(operation);
+    }
+    for (const [channel, channelOperations] of byChannel) {
+      const messages = new Map();
+      let baseline = null;
+      let readMarker = null;
+      let latestMarker = null;
+      let legacyCount = 0;
+      let latestOperation = null;
+      for (const operation of channelOperations) {
+        latestOperation = operation;
+        for (const row of operation.rows || []) {
+          if (!row || !row.id) continue;
+          messages.set(String(row.id), { id: String(row.id), ts: Number(row.ts) || 0, uid: row.uid });
+        }
+        if (operation.kind === "checkpoint") {
+          if (operation.baselineMarker && (!baseline || isAfterMessage(operation.baselineMarker, baseline))) baseline = operation.baselineMarker;
+          if (operation.readMarker && (!readMarker || isAfterMessage(operation.readMarker, readMarker))) readMarker = operation.readMarker;
+        } else {
+          if (operation.baseline && operation.marker && (!baseline || isAfterMessage(operation.marker, baseline))) baseline = operation.marker;
+          if (operation.kind === "read" && operation.marker && (!readMarker || isAfterMessage(operation.marker, readMarker))) readMarker = operation.marker;
+        }
+        if (operation.marker && (!latestMarker || isAfterMessage(operation.marker, latestMarker))) latestMarker = operation.marker;
+        if (Object.prototype.hasOwnProperty.call(operation, "legacyCount")) legacyCount = Math.max(legacyCount, Math.max(0, Number(operation.legacyCount) || 0));
+      }
+      const floor = readMarker && baseline
+        ? (isAfterMessage(readMarker, baseline) ? readMarker : baseline)
+        : (readMarker || baseline || { ts: 0, id: "" });
+      const messageCount = [...messages.values()].filter((row) => isAfterMessage(row, floor) && row.uid !== (state.account && state.account.id)).length;
+      const legacyWasRead = Boolean(readMarker && (!baseline || !isAfterMessage(baseline, readMarker)));
+      const count = messageCount + (legacyWasRead ? 0 : legacyCount);
+      if (count) result.counts[channel] = Math.min(999, count);
+      const latest = [...messages.values()].reduce((found, row) => (!found || isAfterMessage(row, found) ? row : found), latestMarker);
+      if (latest) result.markers[channel] = messagePosition(latest);
+      else if (baseline) result.markers[channel] = messagePosition(baseline);
+      else if (readMarker) result.markers[channel] = messagePosition(readMarker);
+      if (latestOperation) result.revisions[channel] = `${latestOperation.seq || 0}-${latestOperation.tab || ""}-${latestOperation.id || ""}`;
+    }
+    return result;
+  }
+
+  function readUnreadState() {
+    const fallback = normalizeUnreadState(state.unread);
+    let operations = [];
+    try {
+      operations = readUnreadOperations();
+    } catch {
+      operations = [];
+    }
+    let legacy = fallback;
+    try {
+      legacy = normalizeUnreadState(JSON.parse(localStorage.getItem(unreadStorageKey()) || "null"));
+    } catch {
+      /* Keep the last in-memory snapshot when storage cannot be read. */
+    }
+    if (!operations.length) return legacy;
+    // Operations are an incremental migration layer. Keep legacy channels that have
+    // never received an operation instead of replacing the whole account snapshot.
+    const derived = deriveUnreadState(operations);
+    const channels = new Set([...Object.keys(legacy.counts), ...Object.keys(legacy.markers), ...Object.keys(legacy.revisions)]);
+    for (const channel of channels) {
+      const channelOperations = operations.filter((operation) => operation.channel === channel);
+      const hasBaseline = channelOperations.some((operation) => operation.baseline || operation.baselineMarker);
+      const hasRead = channelOperations.some((operation) => operation.kind === "read" || operation.readMarker);
+      const hasLegacySeed = channelOperations.some((operation) => Object.prototype.hasOwnProperty.call(operation, "legacyCount"));
+      if (derived.revisions[channel]) {
+        let baselineMarker = null;
+        let readMarker = null;
+        for (const operation of channelOperations) {
+          const candidateBaseline = operation.kind === "checkpoint" ? operation.baselineMarker : (operation.baseline ? operation.marker : null);
+          const candidateRead = operation.kind === "checkpoint" ? operation.readMarker : (operation.kind === "read" ? operation.marker : null);
+          if (candidateBaseline && (!baselineMarker || isAfterMessage(candidateBaseline, baselineMarker))) baselineMarker = candidateBaseline;
+          if (candidateRead && (!readMarker || isAfterMessage(candidateRead, readMarker))) readMarker = candidateRead;
+        }
+        const legacyStillUnread = !hasRead || Boolean(hasBaseline && baselineMarker && readMarker && isAfterMessage(baselineMarker, readMarker));
+        // A legacy count without a marker has no position to compare against. Carry it
+        // through initial baseline creation until a read reaches that baseline.
+        if (!hasLegacySeed && legacyStillUnread && legacy.counts[channel] !== undefined) {
+          derived.counts[channel] = Math.min(999, Number(derived.counts[channel] || 0) + Math.max(0, Number(legacy.counts[channel]) || 0));
+        }
+        continue;
+      }
+      if (legacy.counts[channel] !== undefined) derived.counts[channel] = legacy.counts[channel];
+      if (legacy.markers[channel] !== undefined) derived.markers[channel] = legacy.markers[channel];
+      if (legacy.revisions[channel] !== undefined) derived.revisions[channel] = legacy.revisions[channel];
+    }
+    return derived;
   }
 
   function revisionIsNewer(a, b) {
@@ -230,26 +443,62 @@
     return `${Date.now().toString(36)}-${UNREAD_TAB_ID}-${state.unreadRevisionCounter.toString(36)}`;
   }
 
-  async function flushUnreadState() {
-    if (state.unreadWriteBusy) return;
-    state.unreadWriteBusy = true;
-    state.unreadWritePending = false;
-    const write = async () => {
-      try {
-        const merged = mergeUnreadStates(readUnreadState(), state.unread);
-        state.unread = merged;
-        localStorage.setItem(unreadStorageKey(), JSON.stringify(merged));
-      } catch {
-        /* Storage may be unavailable; keep indicators in memory. */
+  function appendUnreadOperation(channel, kind, rows, marker, baseline, legacyCount = 0) {
+    if (Array.isArray(state.unreadMemoryOperations) && state.unreadMemoryOperations.length) {
+      const remaining = [];
+      for (const pending of state.unreadMemoryOperations) {
+        try {
+          localStorage.setItem(`${unreadOperationPrefix()}${pending.id}`, JSON.stringify(pending));
+        } catch {
+          remaining.push(pending);
+        }
       }
-    };
-    try {
-      if (navigator.locks && typeof navigator.locks.request === "function") await navigator.locks.request(`${KEY_UNREAD}.lock`, write);
-      else await write();
-    } finally {
-      state.unreadWriteBusy = false;
-      if (state.unreadWritePending) scheduleUnreadSave();
+      state.unreadMemoryOperations = remaining;
     }
+    const operations = readUnreadOperations();
+    const maxSeq = operations.reduce((max, operation) => Math.max(max, Number(operation.seq) || 0), 0);
+    const id = `${UNREAD_TAB_ID}-${(state.unreadOperationCounter = (state.unreadOperationCounter || 0) + 1).toString(36)}`;
+    const operation = {
+      v: 1,
+      id,
+      tab: UNREAD_TAB_ID,
+      seq: maxSeq + 1,
+      channel,
+      kind,
+      rows: (rows || []).filter((row) => row && row.id).map((row) => ({ id: String(row.id), ts: Number(row.ts) || 0, uid: row.uid })),
+      marker: marker ? messagePosition(marker) : null,
+      baseline: Boolean(baseline),
+    };
+    if (baseline || Number(legacyCount) > 0) operation.legacyCount = Math.max(0, Number(legacyCount) || 0);
+    try {
+      localStorage.setItem(`${unreadOperationPrefix()}${id}`, JSON.stringify(operation));
+      pruneUnreadOperations(channel);
+      return operation;
+    } catch {
+      // Quota/private-mode failures must not discard UI updates. Retain each operation
+      // until it can be written to the same op.<id> key after storage recovers.
+      if (!Array.isArray(state.unreadMemoryOperations)) state.unreadMemoryOperations = [];
+      state.unreadMemoryOperations.push(operation);
+      return null;
+    }
+  }
+
+  async function flushUnreadState() {
+    state.unreadWritePending = false;
+    if (Array.isArray(state.unreadMemoryOperations) && state.unreadMemoryOperations.length) {
+      const remaining = [];
+      for (const pending of state.unreadMemoryOperations) {
+        try {
+          localStorage.setItem(`${unreadOperationPrefix()}${pending.id}`, JSON.stringify(pending));
+        } catch {
+          remaining.push(pending);
+        }
+      }
+      state.unreadMemoryOperations = remaining;
+    }
+    const channels = new Set(readUnreadOperations().map((operation) => operation.channel));
+    for (const channel of channels) pruneUnreadOperations(channel);
+    state.unread = readUnreadState();
   }
 
   function scheduleUnreadSave() {
@@ -286,21 +535,26 @@
   function updateUnreadSnapshot(sid, cid, rows, markRead, effects = true) {
     const key = unreadKey(sid, cid);
     const latest = latestMessage(rows);
-    const previous = state.unread.markers[key];
-    if (!previous) {
-      // An empty first history is still an initialized snapshot. Without a
-      // marker here, the first later message is treated as initialization and
-      // is never counted as unread.
-      state.unread.markers[key] = latest ? messagePosition(latest) : messagePosition(null);
-    } else if (!markRead) {
-      const added = (rows || []).filter((row) => isAfterMessage(row, previous) && row.uid !== (state.account && state.account.id)).length;
-      if (added) state.unread.counts[key] = Math.min(999, Number(state.unread.counts[key] || 0) + added);
+    const current = readUnreadState();
+    const previous = current.markers[key];
+    // Polls commonly return the same bounded history. Do not append an
+    // operation when it cannot change the derived state; this keeps the
+    // cross-tab log bounded during long-lived sessions.
+    if (latest && previous && !isAfterMessage(latest, previous) && !markRead) {
+      state.unread = current;
+      return;
     }
-    if (latest && (markRead || !previous || isAfterMessage(latest, state.unread.markers[key]))) state.unread.markers[key] = messagePosition(latest);
-    if (markRead) state.unread.counts[key] = 0;
-    state.unread.revisions[key] = nextUnreadRevision();
+    const sharedCount = Math.max(0, Math.min(999, Number(current.counts[key] || 0)));
+    if (markRead && (!latest || (previous && !isAfterMessage(latest, previous))) && !sharedCount) {
+      state.unread = current;
+      return;
+    }
+    const deltaRows = previous ? (rows || []).filter((row) => row && isAfterMessage(row, previous)) : rows;
+    const baseline = !previous && !markRead;
+    const legacyCount = baseline ? Math.max(0, Number(current.counts[key] || 0)) : 0;
+    appendUnreadOperation(key, markRead ? "read" : "observe", deltaRows, latest || previous || messagePosition(null), baseline, legacyCount);
+    state.unread = readUnreadState();
     if (effects) {
-      saveUnreadState();
       renderChannels();
     }
   }
@@ -324,14 +578,24 @@
   }
 
   async function pollUnreadChannels() {
-    if (state.unreadPollBusy || !state.session || document.visibilityState === "hidden") return;
+    if (state.unreadPollBusy) {
+      state.unreadPollPending = true;
+      return;
+    }
+    if (!state.session) return;
     state.unreadPollBusy = true;
     try {
       const channels = state.servers.flatMap((server) => (server.channels || []).map((channel) => ({ sid: server.id, cid: channel.id })));
       await mapWithConcurrency(channels, UNREAD_MAX_CONCURRENCY, async ({ sid, cid }) => {
         try {
           const data = await api(`/api/servers/${encodeURIComponent(sid)}/channels/${encodeURIComponent(cid)}/messages?limit=${HISTORY_LIMIT}`);
-          updateUnreadSnapshot(sid, cid, data.messages || [], sid === state.currentServerId && cid === state.currentChannelId, false);
+          updateUnreadSnapshot(
+            sid,
+            cid,
+            data.messages || [],
+            document.visibilityState === "visible" && sid === state.currentServerId && cid === state.currentChannelId,
+            false
+          );
         } catch (error) {
           console.warn("[winetime] unread refresh failed", sid, cid, error && error.message);
         }
@@ -341,6 +605,10 @@
       renderChannels();
     } finally {
       state.unreadPollBusy = false;
+      if (state.unreadPollPending && document.visibilityState === "visible" && state.session) {
+        state.unreadPollPending = false;
+        pollUnreadChannels().catch(() => {});
+      }
     }
   }
 
@@ -1456,6 +1724,8 @@
   }
 
   async function selectChannel(channelId, options = {}) {
+    const selectionToken = (state.channelSelectionToken || 0) + 1;
+    state.channelSelectionToken = selectionToken;
     clearKeyPoll();
     closeSocket();
     closePicker();
@@ -1500,16 +1770,18 @@
     if (Date.now() - freshAt > 25000) await refreshMemberKeys(state.currentServerId);
     await mirrorServerKeys(state.currentServerId);
     await shareKeysWithPendingMembers(state.currentServerId);
-    await loadHistory();
+    await loadHistory(selectionToken);
+    if (selectionToken !== state.channelSelectionToken || !state.currentServerId || state.currentChannelId !== channelId) return;
     connectSocket();
   }
 
-  async function loadHistory() {
+  async function loadHistory(selectionToken = state.channelSelectionToken) {
     const sid = state.currentServerId;
     const cid = state.currentChannelId;
     const data = await api(`/api/servers/${sid}/channels/${cid}/messages?limit=${HISTORY_LIMIT}`);
+    if (selectionToken !== state.channelSelectionToken || sid !== state.currentServerId || cid !== state.currentChannelId) return;
     const rows = data.messages || [];
-    updateUnreadSnapshot(sid, cid, rows, true);
+    updateUnreadSnapshot(sid, cid, rows, document.visibilityState === "visible" && sid === state.currentServerId && cid === state.currentChannelId);
     const inner = $("message-inner");
     inner.innerHTML = "";
     state.messageNodes.clear();
@@ -1520,6 +1792,7 @@
     let previous = null;
     for (const row of rows) {
       const view = await toMessageView(row);
+      if (selectionToken !== state.channelSelectionToken || sid !== state.currentServerId || cid !== state.currentChannelId) return;
       inner.appendChild(renderMessageNode(view, previous));
       previous = view;
     }
@@ -1829,10 +2102,11 @@
     const cid = state.currentChannelId;
     if (!sid || !cid || !state.serverKey) return;
     closeSocket();
+    const generation = ++state.socketGeneration;
     setConnectionState("接続中…");
     api(`/api/servers/${sid}/channels/${cid}/ticket`, { method: "POST" })
       .then((data) => {
-        if (state.currentServerId !== sid || state.currentChannelId !== cid) return;
+        if (generation !== state.socketGeneration || state.currentServerId !== sid || state.currentChannelId !== cid) return;
         const url = `wss://${API_HOST}/api/ws?sid=${encodeURIComponent(sid)}&cid=${encodeURIComponent(cid)}&ticket=${encodeURIComponent(data.ticket)}`;
         const ws = new WebSocket(url);
         state.socket = ws;
@@ -1842,7 +2116,7 @@
           setConnectionState("接続済み（リアルタイム）");
         };
         ws.onmessage = (event) => {
-          handleSocketData(event.data, sid, cid);
+          handleSocketData(event.data, sid, cid, generation);
         };
         ws.onclose = () => {
           if (state.socket === ws) {
@@ -1878,6 +2152,7 @@
   function closeSocket() {
     clearTimeout(state.socketTimer);
     state.socketTimer = null;
+    state.socketGeneration += 1;
     if (state.socket) {
       try {
         state.socket.onclose = null;
@@ -1889,7 +2164,7 @@
     }
   }
 
-  async function handleSocketData(raw, sid, cid) {
+  async function handleSocketData(raw, sid, cid, generation = state.socketGeneration) {
     let data;
     try {
       data = JSON.parse(raw);
@@ -1897,13 +2172,17 @@
       return;
     }
     if (!data || typeof data.type !== "string") return;
-    if (`${sid}:${cid}` !== state.socketRoom) return;
+    if (generation !== state.socketGeneration || `${sid}:${cid}` !== state.socketRoom) return;
 
     if (data.type === "message" && data.message) {
+      const selectionToken = state.channelSelectionToken;
       const sidForMessage = state.currentServerId;
+      updateUnreadSnapshot(sid, cid, [data.message], document.visibilityState === "visible" && sid === state.currentServerId && cid === state.currentChannelId, false);
       // An unknown sender may have just joined: fetch their key before verifying.
       if (!memberKey(sidForMessage, data.message.uid)) await refreshMemberKeys(sidForMessage);
+      if (selectionToken !== state.channelSelectionToken || sid !== state.currentServerId || cid !== state.currentChannelId) return;
       const view = await toMessageView(data.message);
+      if (generation !== state.socketGeneration || selectionToken !== state.channelSelectionToken || sid !== state.currentServerId || cid !== state.currentChannelId) return;
       const inner = $("message-inner");
       const empty = inner.querySelector(".messages__empty");
       if (empty) inner.innerHTML = "";
@@ -1930,6 +2209,7 @@
       const entry = state.messageNodes.get(data.reaction.mid);
       if (!entry) return;
       const reaction = await decryptReactionRow(data.reaction);
+      if (generation !== state.socketGeneration || `${sid}:${cid}` !== state.socketRoom || sid !== state.currentServerId || cid !== state.currentChannelId) return;
       if (!reaction) return;
       if (entry.view.reactions.some((r) => r.id === reaction.id)) return;
       entry.view.reactions.push(reaction);
@@ -2892,8 +3172,8 @@
 
   function bindEvents() {
     window.addEventListener("storage", (event) => {
-      if (event.key !== unreadStorageKey()) return;
-      state.unread = mergeUnreadStates(state.unread, readUnreadState());
+      if (!event.key || (!event.key.startsWith(unreadOperationPrefix()) && event.key !== unreadStorageKey())) return;
+      state.unread = readUnreadState();
       renderChannels();
     });
     document.addEventListener("visibilitychange", () => {
